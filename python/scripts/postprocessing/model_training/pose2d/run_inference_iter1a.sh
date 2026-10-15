@@ -30,7 +30,7 @@ merged_slp_path="$repo_root/$OUTPUT_DIR/merged_pose2d_iter1a_sample_predictions.
 
 source "$repo_root/.venv/bin/activate"
 
-python "$repo_root/tools/spotlight_pose2d/sample_predictions_after_training.py" \
+python "$repo_root/scripts/postprocessing/model_training/pose2d/sample_predictions_after_training.py" \
     --checkpoint-path "$repo_root/$CHECKPOINT_PATH" \
     --data-root "$repo_root/$DATA_ROOT" \
     --output-dir "$repo_root/$OUTPUT_DIR" \

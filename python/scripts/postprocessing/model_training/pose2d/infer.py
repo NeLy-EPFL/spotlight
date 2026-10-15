@@ -5,10 +5,15 @@ video, producing a dense pose `.h5` (see
 False, so it can be ported into a `.slp` for GUI correction via
 `slp_convert_h5.py --h5-to-slp`.
 
+Spotlight's aligned videos are padded with black on the bottom and right up to
+a multiple of 16 (e.g. 912x912 for a 900x900 crop), so frames are cropped to
+their top-left `crop_size` square before resizing to the model input, and
+output coordinates are in that crop's pixels.
+
 Usage:
-    python tools/spotlight_pose2d/infer.py \\
+    python scripts/postprocessing/model_training/pose2d/infer.py \\
         --checkpoint-path bulk_data/.../best.fp32.pt \\
-        --video-path .../processed/aligned_behavior_video.mkv \\
+        --video-path .../postprocessed/aligned_behavior_video.mp4 \\
         --skeleton-json-path <JSON file from extract_metadata_from_initial_slp.py> \\
         --output-path predictions.h5
 """
@@ -24,30 +29,20 @@ import tyro
 from loguru import logger
 from tqdm import tqdm
 
-from spotlight.postprocessing.pose2d.constants import INPUT_SIZE, N_KEYPOINTS
+from spotlight.postprocessing.pose2d.constants import (
+    ALIGNED_FRAME_SIZE,
+    INPUT_SIZE,
+)
+from spotlight.postprocessing.pose2d.decode import (
+    DEFAULT_DECODE_WINDOW,
+    decode_heatmaps,
+)
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
     load_skeleton_json,
     save_pose_h5,
 )
-from spotlight.postprocessing.pose2d.model import RepVGGPoseModel
-
-
-def heatmaps_to_points(heatmaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per-keypoint argmax location and peak value, in heatmap pixel coords.
-
-    Args:
-        heatmaps: `(n_nodes, H, W)`.
-
-    Returns:
-        points: `(n_nodes, 2)` (x, y). scores: `(n_nodes,)`.
-    """
-    n_nodes, h, w = heatmaps.shape
-    flat = heatmaps.reshape(n_nodes, -1)
-    idx = flat.argmax(axis=1)
-    scores = flat[np.arange(n_nodes), idx]
-    ys, xs = np.unravel_index(idx, (h, w))
-    return np.stack([xs, ys], axis=1).astype(np.float32), scores.astype(np.float32)
+from spotlight.postprocessing.pose2d.model import load_pose_model
 
 
 def main(
@@ -55,8 +50,9 @@ def main(
     video_path: Path,
     skeleton_json_path: Path,
     output_path: Path,
-    n_keypoints: int = N_KEYPOINTS,
+    crop_size: int = ALIGNED_FRAME_SIZE,
     batch_size: int = 32,
+    decode_window: int = DEFAULT_DECODE_WINDOW,
     override: bool = False,
 ) -> None:
     """Run inference on every frame of `video_path`.
@@ -70,8 +66,11 @@ def main(
             names/order are used).
         output_path: Where to save the dense pose `.h5`. Aborts if this
             already exists, unless `override` is set.
-        n_keypoints: Must match the checkpoint's `n_keypoints`.
+        crop_size: Side length of the aligned crop inside each (padded)
+            video frame; see the module docstring.
         batch_size: Frames per inference batch.
+        decode_window: Neighborhood for sub-pixel decoding (see
+            `decode.decode_heatmaps`); 1 is a plain argmax.
         override: If True, overwrite `output_path` if it already exists.
     """
     check_output_path(output_path, override)
@@ -80,21 +79,22 @@ def main(
     logger.info(f"Skeleton JSON: {skeleton_json_path}")
     logger.info(f"Output: {output_path}")
 
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = load_pose_model(checkpoint_path, device)
+    n_keypoints = model.head.head.out_channels
+
     node_names = [n.name for n in load_skeleton_json(skeleton_json_path).nodes]
     if len(node_names) != n_keypoints:
         raise SystemExit(
-            f"{skeleton_json_path} has {len(node_names)} nodes, expected {n_keypoints}"
+            f"{skeleton_json_path} has {len(node_names)} nodes, but the "
+            f"checkpoint predicts {n_keypoints} keypoints"
         )
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = RepVGGPoseModel(n_keypoints, pretrained_backbone=False).to(device)
-    model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-    model.eval()
-
     video = sio.Video(filename=str(video_path))
-    n_frames, _height, width, _channels = video.shape
-    input_scale = INPUT_SIZE / width
-    logger.info(f"{n_frames} frames, device={device}")
+    n_frames, height, width, _channels = video.shape
+    if min(height, width) < crop_size:
+        raise SystemExit(f"{width}x{height} frames are smaller than {crop_size=}")
+    logger.info(f"{n_frames} {width}x{height} frames, device={device}")
 
     poses = np.full((n_frames, n_keypoints, 2), np.nan, dtype=np.float32)
     keypoint_scores = np.full((n_frames, n_keypoints), np.nan, dtype=np.float32)
@@ -112,18 +112,23 @@ def main(
             batch = np.stack([video[i] for i in range(start, end)])
             if batch.shape[-1] == 1:
                 batch = np.repeat(batch, 3, axis=-1)
-            batch = np.stack([cv2.resize(f, (INPUT_SIZE, INPUT_SIZE)) for f in batch])
+            batch = np.stack(
+                [
+                    cv2.resize(f[:crop_size, :crop_size], (INPUT_SIZE, INPUT_SIZE))
+                    for f in batch
+                ]
+            )
             tensor = (
                 torch.from_numpy(batch).permute(0, 3, 1, 2).float().to(device) / 255.0
             )
 
-            heatmaps = model(tensor).cpu().numpy()
-            heatmap_scale = INPUT_SIZE / heatmaps.shape[-1] / input_scale
-            for offset, heatmap in enumerate(heatmaps):
-                points, scores = heatmaps_to_points(heatmap)
-                poses[start + offset] = points * heatmap_scale
-                keypoint_scores[start + offset] = scores
-                instance_score[start + offset] = scores.mean()
+            heatmaps = model(tensor)
+            heatmap_scale = crop_size / heatmaps.shape[-1]
+            points, scores = decode_heatmaps(heatmaps, decode_window)
+            scores = scores.cpu().numpy()
+            poses[start:end] = points.cpu().numpy() * heatmap_scale
+            keypoint_scores[start:end] = scores
+            instance_score[start:end] = scores.mean(axis=1)
 
             if not is_tty and batch_idx % log_every == 0:
                 logger.info(f"{start}/{n_frames} frames")

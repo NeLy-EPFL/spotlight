@@ -25,7 +25,7 @@ of the permutation anyway (true of every trial in this project's current
 would have produced.
 
 Usage:
-    python tools/spotlight_pose2d/split_train_val.py \\
+    python scripts/postprocessing/model_training/pose2d/split_train_val.py \\
         --data-root bulk_data/.../labels/ported_lm_predictions \\
         --metadata-json-path bulk_data/.../labels/metadata.json \\
         --output-path bulk_data/.../train_val_split.json

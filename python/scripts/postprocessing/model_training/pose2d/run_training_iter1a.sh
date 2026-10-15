@@ -36,7 +36,7 @@ NUM_WORKERS=4
 INIT_CHECKPOINT_PATH="bulk_data/motion_prior/2dpose_model/checkpoints/iter0c/best.pt"
 
 repo_root="$(pwd)"
-tools_dir="$repo_root/tools/spotlight_pose2d"
+tools_dir="$repo_root/scripts/postprocessing/model_training/pose2d"
 data_dir="$repo_root/$DATA_DIR"
 split_path="$data_dir/train_val_split.json"
 checkpoint_dir="$repo_root/bulk_data/motion_prior/2dpose_model/checkpoints/iter1a"
@@ -86,7 +86,7 @@ print(' '.join(f'$data_dir/{s}_pose.h5' for s in stems))
 echo "=== Training at $(date) ==="
 # shellcheck disable=SC2086 -- intentional word-splitting: tyro needs each
 # path as its own --train-h5-paths/--val-h5-paths argument, not one string.
-python "$repo_root/tools/spotlight_pose2d/train.py" \
+python "$repo_root/scripts/postprocessing/model_training/pose2d/train.py" \
     --train-h5-paths $train_paths \
     --val-h5-paths $val_paths \
     --checkpoint-dir "$checkpoint_dir" \

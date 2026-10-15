@@ -21,7 +21,7 @@ area-averaging (`cv2.INTER_AREA`), the right choice for shrinking an image
 (avoids the aliasing/moire that linear/cubic interpolation can introduce).
 
 Usage:
-    python tools/spotlight_pose2d/cache_video_frames.py \\
+    python scripts/postprocessing/model_training/pose2d/cache_video_frames.py \\
         --input path/to/aligned_behavior_video.mkv \\
         --output bulk_data/.../frame_cache/<trial> \\
         --sizes 450x450 900x900 --quality 90

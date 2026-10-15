@@ -10,7 +10,7 @@ conventions. cv2-only drawing (no matplotlib, much faster for per-frame
 overlays); video I/O via `pvio`, GPU (NVENC) encoded.
 
 Usage:
-    python tools/spotlight_pose2d/visualize_predictions.py \\
+    python scripts/postprocessing/model_training/pose2d/visualize_predictions.py \\
         --input-path bulk_data/.../<trial>_pose2d_final_predictions.h5 \\
         --checkpoint-path bulk_data/.../checkpoints/iter2a/best.fp32.pt \\
         --frame-cache-root bulk_data/motion_prior/2dpose_model/frame_cache \\
@@ -31,14 +31,17 @@ import tyro
 from loguru import logger
 from tqdm import tqdm
 
-from spotlight.postprocessing.pose2d.constants import INPUT_SIZE, N_KEYPOINTS
+from spotlight.postprocessing.pose2d.constants import INPUT_SIZE
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
     load_pose_h5,
     load_skeleton_json,
     parse_trial_identity,
 )
-from spotlight.postprocessing.pose2d.model import RepVGGPoseModel
+from spotlight.postprocessing.pose2d.model import (
+    RepVGGPoseModel,
+    load_pose_model,
+)
 from spotlight.postprocessing.pose2d.viz import (
     build_edge_colors,
     build_node_colors,
@@ -112,7 +115,6 @@ def main(
     output_path: Path,
     scale: float = 0.5,
     max_frames: int | None = None,
-    n_keypoints: int = N_KEYPOINTS,
     batch_size: int = 128,
     crf: int = 23,
     override: bool = False,
@@ -137,7 +139,6 @@ def main(
             video, e.g. 0.5 -> 450x450.
         max_frames: If set, only renders the first this-many frames (a quick
             spot check instead of the whole trial). Unset renders every frame.
-        n_keypoints: Must match the checkpoint's `n_keypoints`.
         batch_size: Frames per inference batch.
         crf: H.264 quality, 0-51 (lower is higher quality, larger files);
             passed to `pvio.write_frames_to_video` as `quality`.
@@ -186,9 +187,7 @@ def main(
     )
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = RepVGGPoseModel(n_keypoints, pretrained_backbone=False).to(device)
-    model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-    model.eval()
+    model = load_pose_model(checkpoint_path, device)
 
     logger.info(f"Running model over {n_frames} frames (batch_size={batch_size})")
     combined_heatmaps = predict_combined_heatmaps(

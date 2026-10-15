@@ -31,7 +31,7 @@ other three checks aren't run in that case), or if any violation was
 flagged; exits 0 only if every check passed.
 
 Usage:
-    python tools/spotlight_pose2d/slp_check_quality.py \\
+    python scripts/postprocessing/model_training/pose2d/slp_check_quality.py \\
         --input-path merged.slp
 """
 

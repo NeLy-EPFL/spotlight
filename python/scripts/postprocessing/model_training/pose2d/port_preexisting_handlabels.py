@@ -38,8 +38,8 @@ from spotlight.postprocessing.pose2d.io_utils import (
     user_labeled_frames,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-TOOLS_DIR = REPO_ROOT / "tools/spotlight_pose2d"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+TOOLS_DIR = REPO_ROOT / "scripts/postprocessing/model_training/pose2d"
 FIRST_ROUND_SLP = (
     REPO_ROOT / "bulk_data/motion_prior/2dpose_model/labels/first_round/labels.v005.slp"
 )

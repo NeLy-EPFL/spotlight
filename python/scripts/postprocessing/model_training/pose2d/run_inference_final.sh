@@ -30,7 +30,7 @@ BATCH_SIZE=200
 VIZ_CRF=23
 
 repo_root="$(pwd)"
-tools_dir="$repo_root/tools/spotlight_pose2d"
+tools_dir="$repo_root/scripts/postprocessing/model_training/pose2d"
 output_dir="$repo_root/$OUTPUT_DIR"
 merged_slp_path="$output_dir/merged_pose2d_final_predictions.slp"
 

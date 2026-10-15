@@ -21,7 +21,7 @@
 set -euo pipefail
 
 repo_root="$(pwd)"
-tools_dir="$repo_root/tools/spotlight_pose2d"
+tools_dir="$repo_root/scripts/postprocessing/model_training/pose2d"
 intermediates_dir="$repo_root/bulk_data/motion_prior/2dpose_model/labels/pipeline_intermediates"
 final_dir="$repo_root/bulk_data/motion_prior/2dpose_model/labels/ported_lm_predictions"
 nas_root="/mnt/upramdya_data/VAS/poseforge_paper_data"

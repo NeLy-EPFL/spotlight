@@ -15,7 +15,7 @@ JSON:
   the `.slp` themselves.
 
 Usage:
-    python tools/spotlight_pose2d/extract_metadata_from_initial_slp.py \\
+    python scripts/postprocessing/model_training/pose2d/extract_metadata_from_initial_slp.py \\
         --input-path bulk_data/.../labels/first_round/labels.v005.slp \\
         --output-path bulk_data/.../labels/metadata.json
 """

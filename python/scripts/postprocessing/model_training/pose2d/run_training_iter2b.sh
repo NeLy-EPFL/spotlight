@@ -33,7 +33,7 @@ QA_TRIAL_STEM="G213xOGL16_260709__fly005_trial000"
 QA_DATA_ROOT="bulk_data/motion_prior/2dpose_model/labels/ported_lm_predictions"
 
 repo_root="$(pwd)"
-tools_dir="$repo_root/tools/spotlight_pose2d"
+tools_dir="$repo_root/scripts/postprocessing/model_training/pose2d"
 data_dir="$repo_root/$DATA_DIR"
 split_path="$data_dir/train_val_split.json"
 checkpoint_dir="$repo_root/bulk_data/motion_prior/2dpose_model/checkpoints/iter2b"
@@ -83,7 +83,7 @@ print(' '.join(f'$data_dir/{s}_pose.h5' for s in stems))
 echo "=== Training at $(date) ==="
 # shellcheck disable=SC2086 -- intentional word-splitting: tyro needs each
 # path as its own --train-h5-paths/--val-h5-paths argument, not one string.
-python "$repo_root/tools/spotlight_pose2d/train.py" \
+python "$repo_root/scripts/postprocessing/model_training/pose2d/train.py" \
     --train-h5-paths $train_paths \
     --val-h5-paths $val_paths \
     --checkpoint-dir "$checkpoint_dir" \
@@ -101,7 +101,7 @@ python "$repo_root/tools/spotlight_pose2d/train.py" \
 
 echo "=== QA: full-trial inference on $QA_TRIAL_STEM at $(date) ==="
 python "$tools_dir/predict_unlabeled_frames.py" \
-    --checkpoint-path "$checkpoint_dir/best.pt" \
+    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
     --input-path "$repo_root/$QA_DATA_ROOT/${QA_TRIAL_STEM}_pose.h5" \
     --frame-cache-root "$frame_cache_root" \
     --skeleton-json-path "$repo_root/$METADATA_JSON" \
@@ -112,7 +112,7 @@ python "$tools_dir/predict_unlabeled_frames.py" \
 echo "=== QA: rendering summary video at $(date) ==="
 python "$tools_dir/visualize_predictions.py" \
     --input-path "$data_dir/${QA_TRIAL_STEM}_qa_full.h5" \
-    --checkpoint-path "$checkpoint_dir/best.pt" \
+    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
     --frame-cache-root "$frame_cache_root" \
     --skeleton-json-path "$repo_root/$METADATA_JSON" \
     --output-path "$data_dir/${QA_TRIAL_STEM}_qa_full_viz.mp4" \

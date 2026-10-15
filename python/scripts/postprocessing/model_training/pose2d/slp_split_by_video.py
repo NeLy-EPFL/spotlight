@@ -11,7 +11,7 @@ needs this step first before it can be converted to the dense pose `.h5`
 format tools like `train.py` read.
 
 Usage:
-    python tools/spotlight_pose2d/slp_split_by_video.py \\
+    python scripts/postprocessing/model_training/pose2d/slp_split_by_video.py \\
         --input-path merged.slp \\
         --output-dir split_slp/
 """

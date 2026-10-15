@@ -35,8 +35,10 @@ N_WORKERS = 4
 SIZES = ["450x450"]
 QUALITY = 90
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CACHE_SCRIPT = REPO_ROOT / "tools/spotlight_pose2d/cache_video_frames.py"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+CACHE_SCRIPT = (
+    REPO_ROOT / "scripts/postprocessing/model_training/pose2d/cache_video_frames.py"
+)
 DATA_ROOT = (
     REPO_ROOT / "bulk_data/motion_prior/2dpose_model/labels/ported_lm_predictions"
 )

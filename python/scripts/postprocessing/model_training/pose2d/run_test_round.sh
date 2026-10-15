@@ -10,7 +10,7 @@
 # just a smoke test.
 set -euo pipefail
 
-tools_dir="tools/spotlight_pose2d"
+tools_dir="scripts/postprocessing/model_training/pose2d"
 labels_root="bulk_data/motion_prior/2dpose_model/labels"
 data_root="$labels_root/first_round"
 models_root="bulk_data/motion_prior/2dpose_model/models/spotlight_lm"

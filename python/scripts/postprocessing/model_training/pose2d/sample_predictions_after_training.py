@@ -28,7 +28,7 @@ same GPU would just make them contend with each other rather than speed
 anything up.
 
 Usage:
-    python tools/spotlight_pose2d/sample_predictions_after_training.py \\
+    python scripts/postprocessing/model_training/pose2d/sample_predictions_after_training.py \\
         --checkpoint-path bulk_data/.../checkpoints/iter1a/best.fp32.pt \\
         --data-root bulk_data/.../labels/ported_lm_predictions \\
         --output-dir bulk_data/.../labels/rounds/iter1a \\
@@ -49,7 +49,7 @@ from loguru import logger
 from predict_unlabeled_frames import main as predict_unlabeled
 from slp_merge import main as merge_slp
 
-from spotlight.postprocessing.pose2d.constants import N_KEYPOINTS
+from spotlight.postprocessing.pose2d.decode import DEFAULT_DECODE_WINDOW
 from spotlight.postprocessing.pose2d.io_utils import (
     parse_genotype_trial,
     parse_trial_identity,
@@ -113,8 +113,8 @@ def main(
     output_dir: Path | None = None,
     corrected_slp_paths: list[Path] | None = None,
     frames_per_trial: int | None = None,
-    n_keypoints: int = N_KEYPOINTS,
     batch_size: int = 200,
+    decode_window: int = DEFAULT_DECODE_WINDOW,
 ) -> None:
     """Predict every trial's dense pose `.h5` under `data_root`.
 
@@ -151,8 +151,9 @@ def main(
             (fixed seed 0, independent per trial) candidate frames per
             trial, instead of every one, for a fast per-round quality
             check. Unset predicts every candidate frame.
-        n_keypoints: Must match the checkpoint's `n_keypoints`.
         batch_size: Frames per inference batch.
+        decode_window: Neighborhood for sub-pixel decoding (see
+            `decode.decode_heatmaps`); 1 is a plain argmax.
     """
     output_dir = output_dir or data_root
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -192,8 +193,8 @@ def main(
             output_slp_path=output_slp_path,
             protected_frame_indices=protected,
             frames_per_trial=frames_per_trial,
-            n_keypoints=n_keypoints,
             batch_size=batch_size,
+            decode_window=decode_window,
         )
 
     logger.info(f"All {len(slp_paths)} trials predicted")

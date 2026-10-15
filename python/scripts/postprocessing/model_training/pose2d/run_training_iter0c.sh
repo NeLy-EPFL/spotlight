@@ -51,7 +51,7 @@ fi
 
 # shellcheck disable=SC2086 -- intentional word-splitting: tyro needs each
 # path as its own --train-h5-paths/--val-h5-paths argument, not one string.
-python "$repo_root/tools/spotlight_pose2d/train.py" \
+python "$repo_root/scripts/postprocessing/model_training/pose2d/train.py" \
     --train-h5-paths $train_paths \
     --val-h5-paths $val_paths \
     --checkpoint-dir "$checkpoint_dir" \

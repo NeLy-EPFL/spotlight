@@ -13,7 +13,7 @@
 set -euo pipefail
 
 repo_root="$(pwd)"
-tools_dir="$repo_root/tools/spotlight_pose2d"
+tools_dir="$repo_root/scripts/postprocessing/model_training/pose2d"
 data_root="$repo_root/bulk_data/motion_prior/2dpose_model/labels/ported_lm_predictions"
 
 declare -A source_for_stem

@@ -8,7 +8,7 @@ since the whole point of this model (vs. reusing SLEAP's own training) is
 architecture/training control.
 
 Usage:
-    python tools/spotlight_pose2d/train.py \\
+    python scripts/postprocessing/model_training/pose2d/train.py \\
         --train-h5-paths bulk_data/.../trial_a_pose.h5 bulk_data/.../trial_b_pose.h5 \\
         --val-h5-paths bulk_data/.../trial_c_pose.h5 \\
         --checkpoint-dir bulk_data/motion_prior/2dpose_model/checkpoints/iter0c \\
@@ -35,16 +35,16 @@ from spotlight.postprocessing.pose2d.constants import (
 )
 from spotlight.postprocessing.pose2d.dataset import PoseDataset
 from spotlight.postprocessing.pose2d.export import export_checkpoint
-from spotlight.postprocessing.pose2d.model import RepVGGPoseModel
+from spotlight.postprocessing.pose2d.model import RepVGGPoseModel, head_shape
 
 
 def build_model(
-    n_keypoints: int, pretrained_backbone: bool
+    n_keypoints: int, pretrained_backbone: bool, head_channels: int, input_size: int
 ) -> tuple[RepVGGPoseModel, int]:
     """Builds the model and probes its heatmap output size via a dummy pass."""
-    model = RepVGGPoseModel(n_keypoints, pretrained_backbone)
+    model = RepVGGPoseModel(n_keypoints, pretrained_backbone, head_channels)
     with torch.no_grad():
-        dummy = torch.zeros(1, 3, INPUT_SIZE, INPUT_SIZE)
+        dummy = torch.zeros(1, 3, input_size, input_size)
         heatmap_size = model(dummy).shape[-1]
     logger.info(f"Heatmap output size: {heatmap_size}x{heatmap_size}")
     return model, heatmap_size
@@ -96,6 +96,32 @@ def make_loader(
     )
 
 
+def load_matching_weights(model: RepVGGPoseModel, state_dict: dict) -> None:
+    """Loads every `state_dict` entry whose name and shape match `model`,
+    e.g. a previous round's backbone into a model with a different head
+    width, and logs the rest (left at their fresh initialization).
+    """
+    own = model.state_dict()
+    matching = {
+        k: v for k, v in state_dict.items() if k in own and own[k].shape == v.shape
+    }
+    skipped = sorted(set(own) - set(matching))
+    if skipped:
+        logger.warning(f"Not loaded (missing or shape mismatch): {skipped}")
+    model.load_state_dict(matching, strict=False)
+
+
+def resize_images(images: torch.Tensor, input_size: int) -> torch.Tensor:
+    """Bilinearly resizes a batch of cached `INPUT_SIZE` frames to the
+    model's `input_size`, as `decode.RealtimePoseModel` does in-graph.
+    """
+    if images.shape[-1] == input_size:
+        return images
+    return F.interpolate(
+        images, size=(input_size, input_size), mode="bilinear", align_corners=False
+    )
+
+
 def mean_keypoint_pixel_error(
     predicted: torch.Tensor, target: torch.Tensor, heatmap_size: int, input_size: int
 ) -> float:
@@ -124,7 +150,7 @@ def mean_keypoint_pixel_error(
     return float(dist[valid].mean()) * (input_size / heatmap_size)
 
 
-def export_checkpoints(checkpoint_dir: Path, n_keypoints: int) -> None:
+def export_checkpoints(checkpoint_dir: Path, input_size: int) -> None:
     """Exports whichever of `last.fp32.pt`/`best.fp32.pt` exist under
     `checkpoint_dir` to a plain fp16 state_dict, TorchScript, and ONNX, via
     `pose2d.export.export_checkpoint`.
@@ -136,8 +162,8 @@ def export_checkpoints(checkpoint_dir: Path, n_keypoints: int) -> None:
         export_checkpoint(
             checkpoint_path=checkpoint_path,
             output_stem=checkpoint_dir / name,
-            n_keypoints=n_keypoints,
             override=True,
+            input_size=input_size,
         )
 
 
@@ -150,11 +176,15 @@ def evaluate(
     heatmap_size: int,
     input_size: int,
 ) -> tuple[float, float]:
-    """Returns `(mean_loss, mean_keypoint_pixel_error)` over `loader`."""
+    """Returns `(mean_loss, mean_keypoint_pixel_error)` over `loader`, the
+    latter in `INPUT_SIZE` pixels (the frame cache's), whatever the model's
+    own `input_size`, so runs at different input sizes are comparable.
+    """
     model.eval()
     total_loss, total_pixel_error, n_batches = 0.0, 0.0, 0
     for images, heatmaps in loader:
         images, heatmaps = images.to(device), heatmaps.to(device)
+        images = resize_images(images, input_size)
         with torch.autocast(
             device_type=device, dtype=amp_dtype, enabled=device == "cuda"
         ):
@@ -162,7 +192,7 @@ def evaluate(
             loss = F.mse_loss(predicted, heatmaps)
         total_loss += loss.item()
         total_pixel_error += mean_keypoint_pixel_error(
-            predicted, heatmaps, heatmap_size, input_size
+            predicted, heatmaps, heatmap_size, INPUT_SIZE
         )
         n_batches += 1
     return total_loss / max(n_batches, 1), total_pixel_error / max(n_batches, 1)
@@ -185,6 +215,8 @@ def main(
     patience: int = 5,
     max_steps: int | None = None,
     heatmap_sigma: float = HEATMAP_SIGMA,
+    head_channels: int | None = None,
+    input_size: int = INPUT_SIZE,
     seed: int = 0,
 ) -> None:
     """Train a `RepVGGPoseModel`.
@@ -235,11 +267,29 @@ def main(
         heatmap_sigma: Standard deviation (in heatmap-output pixels, e.g. at
             a 60x60 output that's `INPUT_SIZE / 60` input pixels) of each
             keypoint's Gaussian training target: see `dataset.HEATMAP_SIGMA`.
+        head_channels: Width of the heatmap head's deconv layers (see
+            `model.HeatmapHead`). Defaults to `init_checkpoint_path`'s width
+            if set, else 256. With `init_checkpoint_path` at a different
+            width, only the backbone (and other shape-matching weights) is
+            loaded; the head starts fresh (see `prune_head.py` for a better
+            start).
+        input_size: Model input side length. Frames are cached at
+            `INPUT_SIZE` and resized to this on the fly (in-graph at
+            inference, see `decode.RealtimePoseModel`); heatmaps shrink
+            accordingly (about `input_size / 7.5`).
         seed: Random seed for model init (when not using
             `init_checkpoint_path`), data shuffling, and augmentation, plus
             `cudnn.deterministic=True`/`cudnn.benchmark=False` below, so a
             run is exactly reproducible.
     """
+    init_state_dict = None
+    if init_checkpoint_path is not None:
+        init_state_dict = torch.load(init_checkpoint_path, map_location="cpu")
+    if head_channels is None:
+        head_channels = (
+            256 if init_state_dict is None else head_shape(init_state_dict)[1]
+        )
+
     torch.manual_seed(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
@@ -251,6 +301,7 @@ def main(
     logger.info(f"TensorBoard dir: {tensorboard_dir}")
     logger.info(f"Frame cache root: {frame_cache_root}")
     logger.info(f"Heatmap sigma: {heatmap_sigma}")
+    logger.info(f"Head channels: {head_channels}, input size: {input_size}")
     logger.info(f"Train .h5 files ({len(train_h5_paths)}):")
     for p in train_h5_paths:
         logger.info(f"  {p}")
@@ -258,9 +309,11 @@ def main(
     for p in val_h5_paths:
         logger.info(f"  {p}")
 
-    model, heatmap_size = build_model(n_keypoints, pretrained_backbone)
+    model, heatmap_size = build_model(
+        n_keypoints, pretrained_backbone, head_channels, input_size
+    )
     model = model.to(device)
-    if init_checkpoint_path is not None:
+    if init_state_dict is not None:
         if pretrained_backbone:
             logger.warning(
                 "init_checkpoint_path is set; pretrained_backbone's ImageNet "
@@ -268,7 +321,7 @@ def main(
                 "--no-pretrained-backbone to skip the wasted download."
             )
         logger.info(f"Initializing from checkpoint: {init_checkpoint_path}")
-        model.load_state_dict(torch.load(init_checkpoint_path, map_location=device))
+        load_matching_weights(model, init_state_dict)
     train_loader = make_loader(
         train_h5_paths,
         frame_cache_root,
@@ -331,6 +384,7 @@ def main(
         )
         for i, (images, heatmaps) in enumerate(iterator):
             images, heatmaps = images.to(device), heatmaps.to(device)
+            images = resize_images(images, input_size)
             with torch.autocast(
                 device_type=device, dtype=amp_dtype, enabled=device == "cuda"
             ):
@@ -360,12 +414,12 @@ def main(
             if max_steps is not None and step >= max_steps:
                 logger.info(f"Reached max_steps={max_steps}, stopping")
                 torch.save(model.state_dict(), checkpoint_dir / "last.fp32.pt")
-                export_checkpoints(checkpoint_dir, n_keypoints)
+                export_checkpoints(checkpoint_dir, input_size)
                 return
 
         epoch_time = time.time() - epoch_start
         val_loss, pixel_error = evaluate(
-            model, val_loader, device, amp_dtype, heatmap_size, INPUT_SIZE
+            model, val_loader, device, amp_dtype, heatmap_size, input_size
         )
         writer.add_scalar("train/epoch_loss", running_loss / n_iters_per_epoch, epoch)
         writer.add_scalar("val/loss", val_loss, epoch)
@@ -390,7 +444,7 @@ def main(
                 )
                 break
 
-    export_checkpoints(checkpoint_dir, n_keypoints)
+    export_checkpoints(checkpoint_dir, input_size)
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ GENOTYPES = [
     "Z-2419xMC3",
     "Z-2419xOGS12",
 ]
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 NAS_ROOT = Path("/mnt/upramdya_data/VAS/poseforge_paper_data")
 PREDICTION_RELPATH = Path("sleap/prediction_lm_full_behavior_video.slp")
 LOCAL_DEST_ROOT = (

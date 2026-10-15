@@ -15,7 +15,7 @@
 main `.venv` has no TensorFlow; this script instead declares its own
 dependencies above and is meant to be run standalone via `uv run`, e.g.:
 
-    uv run tools/spotlight_pose2d/slp_export_onnx.py \\
+    uv run scripts/postprocessing/model_training/pose2d/slp_export_onnx.py \\
         --model-dir bulk_data/.../my_model.centroid \\
         --output-path bulk_data/.../my_model.centroid/best_model.onnx
 

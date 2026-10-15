@@ -22,7 +22,7 @@ Reads frames from `cache_video_frames.py`'s JPEG cache (see
 filename.
 
 Usage:
-    python tools/spotlight_pose2d/predict_unlabeled_frames.py \\
+    python scripts/postprocessing/model_training/pose2d/predict_unlabeled_frames.py \\
         --checkpoint-path bulk_data/.../best.fp32.pt \\
         --input-path bulk_data/.../<trial>_pose.h5 \\
         --frame-cache-root bulk_data/motion_prior/2dpose_model/frame_cache \\
@@ -40,14 +40,16 @@ import numpy as np
 import sleap_io as sio
 import torch
 import tyro
-from infer import heatmaps_to_points
 from loguru import logger
 from tqdm import tqdm
 
 from spotlight.postprocessing.pose2d.constants import (
     ALIGNED_FRAME_SIZE,
     INPUT_SIZE,
-    N_KEYPOINTS,
+)
+from spotlight.postprocessing.pose2d.decode import (
+    DEFAULT_DECODE_WINDOW,
+    decode_heatmaps,
 )
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
@@ -56,7 +58,7 @@ from spotlight.postprocessing.pose2d.io_utils import (
     parse_trial_identity,
     save_pose_h5,
 )
-from spotlight.postprocessing.pose2d.model import RepVGGPoseModel
+from spotlight.postprocessing.pose2d.model import load_pose_model
 
 
 def build_slp(
@@ -105,8 +107,8 @@ def main(
     output_slp_path: Path,
     protected_frame_indices: list[int] | None = None,
     frames_per_trial: int | None = None,
-    n_keypoints: int = N_KEYPOINTS,
     batch_size: int = 128,
+    decode_window: int = DEFAULT_DECODE_WINDOW,
     override: bool = False,
 ) -> None:
     """Predict non-protected frames in one trial's dense pose `.h5`.
@@ -141,8 +143,9 @@ def main(
             aren't trusted from there) and excluded entirely from the
             `.slp` (no empty placeholder frames). Unset predicts every
             non-protected frame.
-        n_keypoints: Must match the checkpoint's `n_keypoints`.
         batch_size: Frames per inference batch.
+        decode_window: Neighborhood for sub-pixel decoding (see
+            `decode.decode_heatmaps`); 1 is a plain argmax.
         override: If True, overwrite the output paths if they already exist.
     """
     check_output_path(output_h5_path, override)
@@ -196,9 +199,7 @@ def main(
     )
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = RepVGGPoseModel(n_keypoints, pretrained_backbone=False).to(device)
-    model.load_state_dict(torch.load(checkpoint_path, map_location=device))
-    model.eval()
+    model = load_pose_model(checkpoint_path, device)
 
     starts = range(0, len(predict_idxs), batch_size)
     n_batches = len(starts)
@@ -224,14 +225,13 @@ def main(
                 torch.from_numpy(batch).permute(0, 3, 1, 2).float().to(device) / 255.0
             )
 
-            heatmaps = model(tensor).cpu().numpy()
+            heatmaps = model(tensor)
             heatmap_scale = ALIGNED_FRAME_SIZE / heatmaps.shape[-1]
-            for offset, heatmap in enumerate(heatmaps):
-                frame_idx = batch_idxs[offset]
-                points, scores = heatmaps_to_points(heatmap)
-                poses[frame_idx] = points * heatmap_scale
-                keypoint_scores[frame_idx] = scores
-                instance_score[frame_idx] = scores.mean()
+            points, scores = decode_heatmaps(heatmaps, decode_window)
+            scores = scores.cpu().numpy()
+            poses[batch_idxs] = points.cpu().numpy() * heatmap_scale
+            keypoint_scores[batch_idxs] = scores
+            instance_score[batch_idxs] = scores.mean(axis=1)
 
             if not is_tty and batch_idx % log_every == 0:
                 logger.info(f"{start}/{len(predict_idxs)} frames")
