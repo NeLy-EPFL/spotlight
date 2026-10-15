@@ -50,7 +50,11 @@ Tuning notes kept for the record:
 
 - Per-joint observation weights (`invkin.neuromechfly.
   base_observation_weight`) and `neutral_weight` were tuned empirically;
-  `neutral_weight` settled on 0.2 for production.
+  `neutral_weight` settled on 0.2 for production. That was with QuickIK's
+  old `SequenceSolver` API; its neutral prior is the same as the current
+  `SolverConfig.add_dof_neutral_prior`, and with the DOF smoothness prior
+  off (the default), the port reproduces the old fits (median joint-angle
+  difference 7e-6 rad on a 20k-frame trial).
 - A movement-gating stage (rejecting frames where the fly holds still, in
   joint-angle space) had a bug: its `find_periods` closing size
   (`movement_window_frames`, ~40 frames) was longer than many valid

@@ -19,10 +19,17 @@ from spotlight.postprocessing.pose2d.geometry import (
     invert_affine,
 )
 
-CALIBRATION_YAML_RELPATH = Path("metadata/calibration_parameters_behavior.yaml")
+# The recording's `metadata/`, as copied into `postprocessed/` by
+# `postprocess-recording` (so this also works on a copy of `postprocessed/`
+# alone).
+CALIBRATION_YAML_RELPATH = Path(
+    "postprocessed/metadata/calibration_parameters_behavior.yaml"
+)
 TRANSFORMS_RELPATH = Path("postprocessed/behavior_alignment_transforms.h5")
 STAGE_POSITION_CSV_RELPATH = Path("postprocessed/behavior_frames_metadata.csv")
-EXPERIMENT_PARAMETERS_YAML_RELPATH = Path("metadata/experiment_parameters.yaml")
+EXPERIMENT_PARAMETERS_YAML_RELPATH = Path(
+    "postprocessed/metadata/experiment_parameters.yaml"
+)
 
 
 def load_control_freq_hz(trial_dir: Path) -> float:

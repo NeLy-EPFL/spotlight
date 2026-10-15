@@ -191,15 +191,22 @@ class InverseKinematicsParams:
     """Fit inverse kinematics."""
 
     output_path: Path | None = None
-    """Where to save the IK fit. Defaults to `inverse_kinematics.h5` under
-    the recording's `postprocessed/` directory."""
+    """Where to save the IK fit. Defaults to `inverse_kinematics.h5`. A
+    relative path is under the recording's `postprocessed/` directory."""
 
+    # Literal defaults (`invkin.neuromechfly`'s `NEUTRAL_WEIGHT`/
+    # `SMOOTHNESS_WEIGHT`): that module needs quickik, imported only if IK runs.
     dof_prior_weight: float = 0.2
     """IK solver's pull toward the body plan's neutral pose. Higher trusts
     the neutral pose over the observed keypoints more."""
 
-    upright_prior_weight: float = 0.1
-    """Reserved for a future upright-body prior; currently unused."""
+    smoothness_prior_weight: float = 0.0
+    """IK solver's pull of each joint angle toward its value in the previous
+    frame. 0 disables it."""
+
+    upright_prior_weight: float = 0.0
+    """Prior weight pulling the body's up axis toward world up; 0 disables
+    it."""
 
     max_mismatch: float = 0.3
     """QA video only: max mismatch (mm) allowed between the 2D prediction
@@ -647,7 +654,9 @@ def _run_pipeline(
         solve_ik(
             input_path=pose2d_h5_path,
             output_path=inverse_kinematics_h5_path,
+            trial_dir=recording_dir,
             neutral_weight=params.inverse_kinematics.dof_prior_weight,
+            smoothness_weight=params.inverse_kinematics.smoothness_prior_weight,
             upright_prior_weight=params.inverse_kinematics.upright_prior_weight,
             flip_confidence_threshold=params.alignment.flip_confidence_threshold,
             min_confidence=params.pose2d.min_confidence,

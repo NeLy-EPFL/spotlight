@@ -26,8 +26,23 @@ import quickik
 # outliers; 0.05 bends a mid-leg unrealistically in every frame; 0.01
 # collapses into tangled poses (the underconstrained-observation failure
 # mode QuickIK's own docs warn about). 0.2 is tighter than 0.25 while
-# staying clear of the 0.1 cutoff.
+# staying clear of the 0.1 cutoff. (Swept with QuickIK's old
+# `SequenceSolver(neutral_weight=...)`, whose neutral prior is the same as
+# the current `SolverConfig.add_dof_neutral_prior`.)
 NEUTRAL_WEIGHT = 0.2
+
+# Pull of each DOF toward its value in the previous frame
+# (`SolverConfig.add_dof_smoothness_prior`); 0 disables it, as in QuickIK's
+# old API, which had no smoothness prior.
+SMOOTHNESS_WEIGHT = 0.0
+# The root's up axis in its own frame, and world up (z up in both).
+BODY_UP = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+WORLD_UP = np.array([0.0, 0.0, 1.0], dtype=np.float32)
+
+# Gauss-Newton iterations for a frame re-solved from the neutral pose (see
+# `solve_period_ik`'s `restart_misfit`): it starts much farther from the
+# solution than a warm-started frame (QuickIK's default 10 iterations).
+RESTART_N_ITERATIONS = 50
 
 # Base observation weight per body-plan joint (before `solve_period_ik`'s
 # own per-frame missing-data zeroing): joints closer to the free-floating
@@ -66,7 +81,7 @@ class BodyPlan:
     joint_names: list[str]
     """Joint names, in `tree`'s own joint order."""
     dof_names: list[str]
-    """DOF names, in each `SolverResult.dof_angles`' order."""
+    """DOF names, in `State.dof_values` order."""
 
     @classmethod
     def load(cls, body_plan_path: Path) -> "BodyPlan":
@@ -197,30 +212,55 @@ def solve_period_ik(
     node_names: list[str],
     body_plan: BodyPlan,
     neutral_weight: float = NEUTRAL_WEIGHT,
-) -> tuple[np.ndarray, np.ndarray]:
+    smoothness_weight: float = SMOOTHNESS_WEIGHT,
+    restart_misfit: float | None = None,
+    upright_weight: float = 0.0,
+    root_smoothness_weights: tuple[float, float] = (0.0, 0.0),
+) -> tuple[np.ndarray, np.ndarray, int]:
     """Fit IK to one period's 2D (mm) keypoint sequence.
 
-    Builds a fresh `quickik.SequenceSolver` for this call rather than
-    reusing one across periods: `SequenceSolver` warm-starts every frame
-    from wherever its own last `solve` call left off, and periods are
-    separated by a run of rejected frames, so reusing one across periods
-    would warm-start a period's first frame from an unrelated prior period's
-    last one.
+    Builds a fresh `quickik.SequentialSolver` for this call, starting from
+    the neutral pose, rather than reusing one across periods: it warm-starts
+    every frame from the previous one (and its smoothness prior pulls toward
+    it), and periods are separated by a run of rejected frames, so reusing
+    one across periods would tie a period's first frame to an unrelated
+    prior period's last one.
+
+    Warm starting can lock onto a wrong solution (e.g. a leg bent the other
+    way) and track it for thousands of frames, since each frame starts from
+    the last. Solving every frame from the neutral pose instead lands on
+    wrong solutions more often. So with `restart_misfit`, a frame whose fit
+    misses an observed keypoint by more than that is also solved from the
+    neutral pose, and the better of the two fits is kept (and warm-starts
+    the next frame).
 
     Args:
         pred_2d_mm: `(period_length, n_sleap_nodes, 2)` physical (mm)
             keypoints, may contain NaN.
         node_names: SLEAP node names, matching `pred_2d_mm`'s node axis.
         body_plan: See `BodyPlan.load`.
-        neutral_weight: `SequenceSolver`'s prior weight pulling the solution
-            toward the body plan's neutral pose (see `NEUTRAL_WEIGHT`'s
-            comment for how the default was chosen).
+        neutral_weight: Prior weight pulling each DOF toward the body plan's
+            neutral pose (see `NEUTRAL_WEIGHT`'s comment for how the default
+            was chosen).
+        smoothness_weight: Prior weight pulling each DOF toward its value in
+            the previous frame (see `SMOOTHNESS_WEIGHT`); 0 disables it.
+        restart_misfit: Worst observed-keypoint distance (mm) above which a
+            frame is also solved from the neutral pose (see above). `None`
+            disables restarts.
+        upright_weight: Prior weight pulling the root's up axis (body +z)
+            toward world up (`SolverConfig.add_root_upright_prior`); 0
+            disables it. The 2D view leaves the root's pitch and roll mostly
+            unconstrained, so without it they absorb noise.
+        root_smoothness_weights: `(position, rotation)` prior weights pulling
+            the root pose toward the previous frame's
+            (`SolverConfig.add_root_smoothness_prior`); `(0, 0)` disables it.
 
     Returns:
         dof_angles: `(period_length, n_dofs)` solved joint angles, radians.
         fk_3d_mm: `(period_length, n_sleap_nodes, 3)` forward-kinematics
             result at the converged pose, in full SLEAP node order (NaN for
             nodes with no corresponding body-plan joint).
+        n_restarts: Number of frames whose restarted fit was kept.
     """
     joint_names = body_plan.joint_names
     positions = reorder_to_joint_order(pred_2d_mm, node_names, joint_names)
@@ -231,31 +271,65 @@ def solve_period_ik(
     # attachment geometry), so Th is never a valid observation for the root
     # (`base_observation_weight` returns 0.0 for it): the leg-tip
     # observations (through the kinematic chain) drive the root pose
-    # entirely.
+    # entirely. QuickIK treats a weight of 0 as a missing observation.
     base_weights = np.array(
         [base_observation_weight(name) for name in joint_names], dtype=np.float32
     )
     weights = np.where(missing, 0.0, base_weights[np.newaxis, :]).astype(np.float32)
     positions = np.nan_to_num(positions, nan=0.0).astype(np.float32)
-    # Zero the root's own position outright too, instead of letting
-    # whatever SLEAP happened to predict for "Th" flow through unused;
-    # its weight above is already 0 unconditionally, but this makes "never
-    # real observed data" explicit rather than incidental. QuickIK's own
-    # API requires one array slot per body-plan joint (root included, see
-    # `validate_position_weight_shapes` in its Rust source) regardless, so
-    # this can't be dropped from the array entirely, only zeroed.
-    positions[..., joint_names.index("thorax"), :] = 0.0
 
-    seq_solver = quickik.SequenceSolver(
-        body_plan.tree,
-        projection=quickik.Projection.new_ortho_xy(),
-        neutral_weight=neutral_weight,
-    )
-    results = seq_solver.solve(positions, weights, with_fk=True)
+    def make_solver(**config_kwargs) -> quickik.SequentialSolver:
+        config = quickik.SolverConfig(**config_kwargs)
+        config.add_dof_neutral_prior(neutral_weight)
+        if smoothness_weight > 0:
+            config.add_dof_smoothness_prior(smoothness_weight)
+        if upright_weight > 0:
+            config.add_root_upright_prior(upright_weight, BODY_UP, WORLD_UP)
+        if any(w > 0 for w in root_smoothness_weights):
+            config.add_root_smoothness_prior(*root_smoothness_weights)
+        return quickik.SequentialSolver(body_plan.tree, config)
 
-    dof_angles = np.stack([result.dof_angles for result in results]).astype(np.float32)
+    # Physical (mm) coordinates, viewed straight down the z axis.
+    view = quickik.OrthographicViewXY()
+    solver = make_solver()
+    if restart_misfit is None:
+        sequence = quickik.ObservationSequence.from_arrays(
+            projections=[view],
+            pos_2d=positions[:, np.newaxis],
+            weights_2d=weights[:, np.newaxis],
+        )
+        results = solver.solve(sequence, with_fk=True)
+        n_restarts = 0
+    else:
+        restart_solver = make_solver(n_iterations=RESTART_N_ITERATIONS)
+        results, n_restarts = [], 0
+        for frame_positions, frame_weights in zip(positions, weights, strict=True):
+            observations = [
+                quickik.KeypointObservation.position_2d(j, pos, view, float(weight))
+                for j, (pos, weight) in enumerate(
+                    zip(frame_positions, frame_weights, strict=True)
+                )
+            ]
+            observed = frame_weights > 0
+
+            def misfit(result: quickik.SolverResult) -> float:
+                error = result.keypoint_pos[observed, :2] - frame_positions[observed]
+                return float(np.linalg.norm(error, axis=-1).max(initial=0.0))
+
+            result = solver.step(observations, with_fk=True)
+            if misfit(result) > restart_misfit:
+                restart_solver.reset()
+                restarted = restart_solver.step(observations, with_fk=True)
+                if misfit(restarted) < misfit(result):
+                    result = restarted
+                    solver.reset(restarted.state)
+                    n_restarts += 1
+            results.append(result)
+
+    dof_angles = np.stack([result.state.dof_values for result in results])
+    dof_angles = dof_angles.astype(np.float32)
     fk_joint_pos = np.stack([result.keypoint_pos for result in results])
     fk_3d_mm = reorder_from_joint_order(fk_joint_pos, joint_names, node_names).astype(
         np.float32
     )
-    return dof_angles, fk_3d_mm
+    return dof_angles, fk_3d_mm, n_restarts

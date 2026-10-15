@@ -23,7 +23,11 @@ mismatch_mask                (n_frames,) bool: IK was attempted, its
                               gate reads this directly rather than
                               recomputing it.
 attrs: keypoint_order (list[str]), dof_names (list[str]),
-    neutral_weight (float), keypoint_weight_scale (a keypoint-name -> weight
+    neutral_weight (float), smoothness_weight (float, QuickIK's DOF
+    smoothness prior; absent from files written before it existed, read as
+    0), n_restarts (int, frames whose fit restarted from the neutral pose
+    was kept, see `neuromechfly.solve_period_ik`; absent from files written
+    before restarts existed, read as -1), keypoint_weight_scale (a keypoint-name -> weight
     JSON dict, h5py attrs don't hold a real dict directly), max_mismatch
     (float, mm), mismatch_denoise_window_sec (float)
 """
@@ -47,6 +51,8 @@ class InverseKinematicsResult:
     keypoint_positions_2d_px: np.ndarray
     mismatch_mask: np.ndarray
     neutral_weight: float
+    smoothness_weight: float
+    n_restarts: int
     keypoint_weight_scale: dict[str, float]
     max_mismatch: float
     mismatch_denoise_window_sec: float
@@ -71,6 +77,8 @@ def save_inverse_kinematics_h5(
         f.attrs["keypoint_order"] = node_names
         f.attrs["dof_names"] = result.dof_names
         f.attrs["neutral_weight"] = result.neutral_weight
+        f.attrs["smoothness_weight"] = result.smoothness_weight
+        f.attrs["n_restarts"] = result.n_restarts
         f.attrs["keypoint_weight_scale"] = json.dumps(result.keypoint_weight_scale)
         f.attrs["max_mismatch"] = result.max_mismatch
         f.attrs["mismatch_denoise_window_sec"] = result.mismatch_denoise_window_sec
@@ -102,6 +110,8 @@ def load_inverse_kinematics_h5(input_path: Path) -> InverseKinematicsResult:
             keypoint_positions_2d_px=f["keypoint_positions_2d_px"][:],
             mismatch_mask=f["mismatch_mask"][:],
             neutral_weight=float(f.attrs["neutral_weight"]),
+            smoothness_weight=float(f.attrs.get("smoothness_weight", 0.0)),
+            n_restarts=int(f.attrs.get("n_restarts", -1)),
             keypoint_weight_scale=json.loads(f.attrs["keypoint_weight_scale"]),
             max_mismatch=float(f.attrs["max_mismatch"]),
             mismatch_denoise_window_sec=float(f.attrs["mismatch_denoise_window_sec"]),

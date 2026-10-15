@@ -14,7 +14,7 @@ SAME proxy used to pseudo-label that model's own training data) is below
 enough that fitting IK to it isn't meaningful, independent of any downstream
 mismatch-based quality check. This is a per-frame attempt/skip decision, not
 exposed as a period in the output: IK still runs one contiguous good
-stretch at a time internally (QuickIK's `SequenceSolver` warm-starts
+stretch at a time internally (QuickIK's `SequentialSolver` warm-starts
 frame-to-frame, so a stretch's solve shouldn't warm-start off an unrelated
 stretch across a skipped run; see `solve_period_ik`'s own docstring), but
 those stretch boundaries are never written anywhere.
@@ -26,7 +26,7 @@ saved alongside the fit for the QA video to use directly (see
 itself, only marks which frames are trustworthy enough to show.
 
 Fits the NeuroMechFly body plan (see `../flygym/scripts/
-export_model_for_quickik.py`) via QuickIK's `SequenceSolver` with an
+export_model_for_quickik.py`) via QuickIK's `SequentialSolver` with an
 orthographic XY projection (see `invkin.neuromechfly.
 solve_period_ik`). Only the 30 leg SLEAP nodes are used as real
 observations; "Th" (thorax) never is (see `solve_period_ik`'s own
@@ -57,6 +57,7 @@ from spotlight.postprocessing.invkin.io_utils import (
 )
 from spotlight.postprocessing.invkin.neuromechfly import (
     NEUTRAL_WEIGHT,
+    SMOOTHNESS_WEIGHT,
     BodyPlan,
     build_sleap_to_joint_name_map,
     sleap_keypoint_weight_scale,
@@ -66,7 +67,6 @@ from spotlight.postprocessing.localization.flip_label import weighted_confidence
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
     load_pose_h5,
-    trial_dir_from_video_path,
 )
 
 DEFAULT_BODY_PLAN_PATH = (
@@ -171,9 +171,12 @@ def compute_mismatch_mask(
 def solve_ik(
     input_path: Path,
     output_path: Path,
+    trial_dir: Path,
     body_plan_path: Path = DEFAULT_BODY_PLAN_PATH,
     neutral_weight: float = NEUTRAL_WEIGHT,
-    upright_prior_weight: float = 0.1,
+    smoothness_weight: float = SMOOTHNESS_WEIGHT,
+    upright_prior_weight: float = 0.0,
+    root_smoothness_weights: tuple[float, float] = (0.0, 0.0),
     flip_confidence_threshold: float = 0.5,
     min_confidence: float = 0.5,
     max_mismatch: float = 0.3,
@@ -188,20 +191,28 @@ def solve_ik(
             save_pose_h5`).
         output_path: Where to save `inverse_kinematics.h5`. Aborts if this
             already exists, unless `override` is set.
+        trial_dir: The recording directory `input_path` belongs to, whose
+            `postprocessed/` has the alignment transforms, stage positions,
+            and metadata (see `invkin.mapping`).
         body_plan_path: Body-plan JSON (see
             `../flygym/scripts/export_model_for_quickik.py`).
-        neutral_weight: `SequenceSolver`'s prior weight pulling the
-            solution toward the body plan's neutral pose (see
-            `invkin.neuromechfly.NEUTRAL_WEIGHT`'s comment for how
-            the default was chosen).
-        upright_prior_weight: Reserved for a future upright-body prior;
-            unused for now (`solve_period_ik` doesn't yet support one).
+        neutral_weight: Prior weight pulling each DOF toward the body plan's
+            neutral pose (see `invkin.neuromechfly.NEUTRAL_WEIGHT`'s comment
+            for how the default was chosen).
+        smoothness_weight: Prior weight pulling each DOF toward its value in
+            the previous frame; 0 disables it.
+        upright_prior_weight: See `invkin.neuromechfly.solve_period_ik`'s
+            `upright_weight`; 0 disables it.
+        root_smoothness_weights: See `invkin.neuromechfly.solve_period_ik`.
         flip_confidence_threshold: A frame is skipped for IK if the
             localization model's own flip probability is at or above this.
         min_confidence: A frame is skipped for IK if its weighted keypoint
             confidence is below this.
         max_mismatch: Max fk-to-2D-prediction mismatch (mm, worst leg
-            keypoint) for `mismatch_mask` to accept a frame.
+            keypoint) for `mismatch_mask` to accept a frame. Also the misfit
+            above which a frame is re-solved from the neutral pose (see
+            `invkin.neuromechfly.solve_period_ik`'s `restart_misfit`): a
+            restart only matters for frames that would be rejected.
         mismatch_denoise_window_sec: `mismatch_mask` is denoised (binary
             open then close) over this many seconds, converted to an odd
             frame count using the trial's own `behavior_fps`.
@@ -219,8 +230,7 @@ def solve_ik(
 
     data = load_pose_h5(input_path)
     poses, keypoint_scores = data["poses"], data["keypoint_scores"]
-    node_names, video_path = data["node_names"], data["video_path"]
-    trial_dir = trial_dir_from_video_path(video_path)
+    node_names = data["node_names"]
 
     mapper = load_calibration_mapper(trial_dir)
     transform_matrices = load_transform_matrices(trial_dir)
@@ -252,10 +262,15 @@ def solve_ik(
     fk_3d_mm = np.full((n_frames, n_nodes, 3), np.nan, dtype=np.float32)
     fk_2d_px = np.full((n_frames, n_nodes, 2), np.nan, dtype=np.float32)
 
+    n_restarts_total = 0
     for start, end in good_runs:
-        sub_dof_angles, sub_fk_3d_mm = solve_period_ik(
-            poses_mm[start:end], node_names, body_plan, neutral_weight
-        )
+        sub_dof_angles, sub_fk_3d_mm, n_restarts = solve_period_ik(
+            poses_mm[start:end], node_names, body_plan, neutral_weight,
+            smoothness_weight, restart_misfit=max_mismatch,
+            upright_weight=upright_prior_weight,
+            root_smoothness_weights=root_smoothness_weights,
+        )  # fmt: skip
+        n_restarts_total += n_restarts
         sub_dof_angles = median_filter_over_time(
             sub_dof_angles, FILTERING_WINDOW_FRAMES
         )
@@ -273,6 +288,11 @@ def solve_ik(
         fk_2d_px[start:end] = sub_fk_2d_px
 
     ik_attempted = ~np.isnan(dof_angles).any(axis=-1)
+    logger.info(
+        f"Kept a fit restarted from the neutral pose for {n_restarts_total} of "
+        f"{int(ik_attempted.sum())} frames (warm-started fit off by > "
+        f"{max_mismatch}mm)"
+    )
     mismatch_denoise_window = seconds_to_frames(
         mismatch_denoise_window_sec, behavior_fps, odd_int=True
     )
@@ -288,6 +308,8 @@ def solve_ik(
         keypoint_positions_2d_px=fk_2d_px,
         mismatch_mask=mismatch_mask,
         neutral_weight=neutral_weight,
+        smoothness_weight=smoothness_weight,
+        n_restarts=n_restarts_total,
         keypoint_weight_scale=sleap_keypoint_weight_scale(),
         max_mismatch=max_mismatch,
         mismatch_denoise_window_sec=mismatch_denoise_window_sec,
