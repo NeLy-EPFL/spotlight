@@ -5,7 +5,10 @@ Pipeline (each stage's own params group below): alignment (+ pose2d, muscle,
 fused into one streaming pass, see `behavior.process_behavior_pipeline`)
 -> inverse-kinematics -> physics-replay -> summary-video. `--start-from`
 resumes partway through this chain, reusing whichever earlier stages'
-outputs are already on disk instead of recomputing them.
+outputs are already on disk instead of recomputing them. Resuming needs only
+the recording's `postprocessed/` directory (raw frames and `metadata/` are
+read from its own copies), so it also works on a copy of `postprocessed/`
+alone.
 """
 
 import logging
@@ -22,13 +25,17 @@ import tyro
 import yaml
 
 from spotlight import get_assets_dir
-from spotlight.postprocessing.behavior import process_behavior_pipeline
+from spotlight.postprocessing.behavior import (
+    process_behavior_pipeline,
+    run_pose2d_on_aligned_video,
+)
 from spotlight.postprocessing.common import (
     SpotlightDataCorruptionError,
     resolve_frame_range_to_file_slice,
     resolve_num_workers,
     seconds_to_frames,
 )
+from spotlight.postprocessing.pose2d.decode import DEFAULT_DECODE_WINDOW
 from spotlight.postprocessing.replay.constants import (
     DEFAULT_ACTUATOR_GAIN,
     DEFAULT_ADHESION_GAIN,
@@ -54,7 +61,7 @@ DEFAULT_LOCALIZATION_MODEL_PATH = (
 )
 DEFAULT_POSE2D_MODEL_PATH = get_assets_dir() / "models" / "pose2d_model.fp16.pt"
 
-StartFrom = Literal["start", "inverse-kinematics", "physics-replay"]
+StartFrom = Literal["start", "pose2d", "inverse-kinematics", "physics-replay"]
 
 
 @dataclass
@@ -162,7 +169,8 @@ class Pose2DParams:
 
     output_path: Path | None = None
     """Where to save the dense per-frame 2D pose predictions. Defaults to
-    `pose2d.h5` under the recording's `postprocessed/` directory."""
+    `pose2d.h5`. A relative path is under the recording's `postprocessed/`
+    directory."""
 
     model: Path = DEFAULT_POSE2D_MODEL_PATH
     """2D pose model checkpoint."""
@@ -170,6 +178,13 @@ class Pose2DParams:
     batch_size: int | Literal["auto"] = "auto"
     """2D pose model batch size. "auto" (default) scales with the GPU's
     VRAM, about 256 on a 12 GB GPU."""
+
+    decode_window: int = DEFAULT_DECODE_WINDOW
+    """Side length (odd, heatmap pixels) of the neighborhood around each
+    heatmap's peak whose weighted centroid is the keypoint (see
+    `pose2d.decode.decode_heatmaps`). 1 is a plain argmax, as before this
+    option existed, which snaps keypoints to the heatmap grid (15px in a
+    900px crop)."""
 
     min_confidence: float = 0.5
     """QA video only: below this weighted keypoint confidence, a frame's
@@ -347,9 +362,11 @@ class PostprocessingParams:
 
     start_from: StartFrom = "start"
     """Resume partway through the pipeline, reusing earlier stages'
-    already-saved outputs instead of recomputing them: "inverse-kinematics"
-    skips alignment/pose2d/muscle (requires their outputs to already
-    exist); "physics-replay" additionally skips inverse kinematics
+    already-saved outputs instead of recomputing them: "pose2d" skips
+    alignment/muscle and reruns 2D pose on the existing aligned video
+    (requires it, the alignment transforms, and `--pose2d.enabled`);
+    "inverse-kinematics" additionally skips pose2d (requires its output to
+    already exist); "physics-replay" additionally skips inverse kinematics
     (requires `inverse_kinematics.h5` to already exist)."""
 
     skip_if_corrupted: bool = False
@@ -372,34 +389,47 @@ def _validate_inputs(recording_dir: Path, params: PostprocessingParams) -> None:
     if params.physics_replay.enabled and not params.inverse_kinematics.enabled:
         errors.append("--physics-replay.enabled requires --inverse-kinematics.enabled.")
 
-    if params.muscle.mode == "on" and not (recording_dir / "muscle_images").is_dir():
-        errors.append(
-            f"--muscle.mode on requires {recording_dir / 'muscle_images'} to exist."
-        )
-    if not (recording_dir / "behavior_images").is_dir():
-        errors.append(f"{recording_dir / 'behavior_images'} does not exist.")
+    if params.start_from == "start":
+        if (
+            params.muscle.mode == "on"
+            and not (recording_dir / "muscle_images").is_dir()
+        ):
+            errors.append(
+                f"--muscle.mode on requires {recording_dir / 'muscle_images'} to exist."
+            )
+        if not (recording_dir / "behavior_images").is_dir():
+            errors.append(f"{recording_dir / 'behavior_images'} does not exist.")
 
-    metadata_dir = recording_dir / "metadata"
-    required_metadata = ["experiment_parameters.yaml"]
-    if (
-        params.muscle.mode in ("on", "auto")
-        and (recording_dir / "muscle_images").is_dir()
-    ):
-        if params.muscle.homography_path == "native":
-            required_metadata.append("homography_parameters.yaml")
-    for name in required_metadata:
-        if not (metadata_dir / name).is_file():
-            errors.append(f"{metadata_dir / name} does not exist.")
-
-    if params.start_from != "start":
+        metadata_dir = recording_dir / "metadata"
+        required_metadata = ["experiment_parameters.yaml"]
+        if (
+            params.muscle.mode in ("on", "auto")
+            and (recording_dir / "muscle_images").is_dir()
+        ):
+            if params.muscle.homography_path == "native":
+                required_metadata.append("homography_parameters.yaml")
+        for name in required_metadata:
+            if not (metadata_dir / name).is_file():
+                errors.append(f"{metadata_dir / name} does not exist.")
+    else:
         postprocessed_dir = recording_dir / "postprocessed"
-        required_outputs = [postprocessed_dir / _pose2d_output_name(params)]
+        required_outputs = [
+            postprocessed_dir / "metadata" / "experiment_parameters.yaml",
+            postprocessed_dir / "behavior_alignment_transforms.h5",
+        ]
+        if params.start_from == "pose2d":
+            if not params.pose2d.enabled:
+                errors.append("--start-from pose2d requires --pose2d.enabled.")
+            if params.frame_range is not None:
+                errors.append("--start-from pose2d doesn't support --frame-range.")
+        else:
+            required_outputs.append(_pose2d_h5_path(postprocessed_dir, params))
         if params.alignment.mode in ("aligned", "both"):
             required_outputs.append(postprocessed_dir / "aligned_behavior_video.mp4")
         if params.alignment.mode == "fullsize":
             required_outputs.append(postprocessed_dir / "fullsize_behavior_video.mp4")
         if params.start_from == "physics-replay":
-            required_outputs.append(postprocessed_dir / _ik_output_name(params))
+            required_outputs.append(_ik_h5_path(postprocessed_dir, params))
         for path in required_outputs:
             if not path.exists():
                 errors.append(f"--start-from {params.start_from} requires {path}.")
@@ -410,16 +440,13 @@ def _validate_inputs(recording_dir: Path, params: PostprocessingParams) -> None:
         )
 
 
-def _pose2d_output_name(params: PostprocessingParams) -> str:
-    return params.pose2d.output_path.name if params.pose2d.output_path else "pose2d.h5"
+def _pose2d_h5_path(postprocessed_dir: Path, params: PostprocessingParams) -> Path:
+    return postprocessed_dir / (params.pose2d.output_path or "pose2d.h5")
 
 
-def _ik_output_name(params: PostprocessingParams) -> str:
-    return (
-        params.inverse_kinematics.output_path.name
-        if params.inverse_kinematics.output_path
-        else "inverse_kinematics.h5"
-    )
+def _ik_h5_path(postprocessed_dir: Path, params: PostprocessingParams) -> Path:
+    output_path = params.inverse_kinematics.output_path
+    return postprocessed_dir / (output_path or "inverse_kinematics.h5")
 
 
 def postprocess_recording_data(params: PostprocessingParams) -> None:
@@ -468,7 +495,7 @@ def _run_pipeline(
         shutil.copytree(metadata_dir, postprocessed_metadata_dir)
 
     experiment_parameters = yaml.safe_load(
-        (metadata_dir / "experiment_parameters.yaml").read_text()
+        (postprocessed_metadata_dir / "experiment_parameters.yaml").read_text()
     )
     behavior_fps = float(experiment_parameters["behavior_fps"])
     # Playback speed for every output video (behavior and summary alike)
@@ -516,13 +543,10 @@ def _run_pipeline(
         postprocessed_dir / "fullsize_behavior_video.mp4" if write_fullsize else None
     )
     pose2d_h5_path = (
-        params.pose2d.output_path or postprocessed_dir / "pose2d.h5"
-        if params.pose2d.enabled
-        else None
+        _pose2d_h5_path(postprocessed_dir, params) if params.pose2d.enabled else None
     )
     inverse_kinematics_h5_path = (
-        params.inverse_kinematics.output_path
-        or postprocessed_dir / "inverse_kinematics.h5"
+        _ik_h5_path(postprocessed_dir, params)
         if params.inverse_kinematics.enabled
         else None
     )
@@ -612,6 +636,7 @@ def _run_pipeline(
             pose2d_checkpoint_path=params.pose2d.model,
             pose2d_skeleton_json_path=POSE2D_SKELETON_JSON_PATH,
             pose2d_batch_size=params.pose2d.batch_size,
+            pose2d_decode_window=params.pose2d.decode_window,
             output_pose2d_h5_path=pose2d_h5_path,
             run_muscle=run_muscle,
             muscle_mapping=muscle_mapping,
@@ -634,6 +659,22 @@ def _run_pipeline(
                 muscle_mapping, postprocessed_dir / "muscle_frames_metadata.csv"
             )
         flipped_prob = behavior_result["flipped_prob"]
+    elif params.start_from == "pose2d":
+        t_step = time.perf_counter()
+        logger.info(
+            "--start-from pose2d: skipping alignment/muscle, running pose2d on "
+            f"{aligned_video_path}..."
+        )
+        run_pose2d_on_aligned_video(
+            aligned_video_path=aligned_video_path,
+            crop_dim=params.alignment.crop_dim,
+            pose2d_checkpoint_path=params.pose2d.model,
+            pose2d_skeleton_json_path=POSE2D_SKELETON_JSON_PATH,
+            pose2d_batch_size=params.pose2d.batch_size,
+            pose2d_decode_window=params.pose2d.decode_window,
+            output_pose2d_h5_path=pose2d_h5_path,
+        )
+        logger.info(f"STEP TIME pose2d: {time.perf_counter() - t_step:.1f}s")
     else:
         logger.info(
             f"--start-from {params.start_from}: skipping alignment/pose2d/muscle, "

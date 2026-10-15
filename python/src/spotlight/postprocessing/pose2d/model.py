@@ -7,6 +7,7 @@ on a trained checkpoint before exporting.
 """
 
 import warnings
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -32,17 +33,19 @@ def import_timm():
 class HeatmapHead(nn.Module):
     """Upsamples the backbone's feature map to a per-keypoint heatmap."""
 
-    def __init__(self, in_channels: int, n_keypoints: int) -> None:
+    def __init__(self, in_channels: int, n_keypoints: int, channels: int = 256) -> None:
         super().__init__()
         self.deconv = nn.Sequential(
-            nn.ConvTranspose2d(in_channels, 256, kernel_size=4, stride=2, padding=1),
-            nn.BatchNorm2d(256),
+            nn.ConvTranspose2d(
+                in_channels, channels, kernel_size=4, stride=2, padding=1
+            ),
+            nn.BatchNorm2d(channels),
             nn.ReLU(inplace=True),
-            nn.ConvTranspose2d(256, 256, kernel_size=4, stride=2, padding=1),
-            nn.BatchNorm2d(256),
+            nn.ConvTranspose2d(channels, channels, kernel_size=4, stride=2, padding=1),
+            nn.BatchNorm2d(channels),
             nn.ReLU(inplace=True),
         )
-        self.head = nn.Conv2d(256, n_keypoints, kernel_size=1)
+        self.head = nn.Conv2d(channels, n_keypoints, kernel_size=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.head(self.deconv(x))
@@ -50,13 +53,16 @@ class HeatmapHead(nn.Module):
 
 class RepVGGPoseModel(nn.Module):
     """RepVGG-A0 backbone (32x downsample) + a 4x-upsampling heatmap head,
-    so output heatmaps are at 1/8 of the input resolution (e.g. 450x450
-    input -> 56x56 heatmaps, backbone's 15x15 upsampled 4x with one pixel
-    of rounding slack).
+    so output heatmaps are at roughly 1/8 of the input resolution (e.g.
+    450x450 input -> 60x60 heatmaps: the backbone rounds 450/32 up to 15x15,
+    then upsamples 4x). See `decode.decode_heatmaps` for reading out points.
     """
 
     def __init__(
-        self, n_keypoints: int = N_KEYPOINTS, pretrained_backbone: bool = True
+        self,
+        n_keypoints: int = N_KEYPOINTS,
+        pretrained_backbone: bool = True,
+        head_channels: int = 256,
     ) -> None:
         super().__init__()
         timm = import_timm()
@@ -68,8 +74,32 @@ class RepVGGPoseModel(nn.Module):
             out_indices=(-1,),
         )
         out_channels = self.backbone.feature_info.channels()[-1]
-        self.head = HeatmapHead(out_channels, n_keypoints)
+        self.head = HeatmapHead(out_channels, n_keypoints, head_channels)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         features = self.backbone(x)[-1]
         return self.head(features)
+
+
+def head_shape(state_dict: dict[str, torch.Tensor]) -> tuple[int, int]:
+    """Returns `(n_keypoints, head_channels)` of a `RepVGGPoseModel` state dict
+    (training-time or reparameterized), read from the shape of its final 1x1
+    conv.
+    """
+    n_keypoints, head_channels, _, _ = state_dict["head.head.weight"].shape
+    return n_keypoints, head_channels
+
+
+def load_pose_model(checkpoint_path: Path, device: str = "cpu") -> RepVGGPoseModel:
+    """Loads a training-time `RepVGGPoseModel` state dict (e.g. `train.py`'s
+    `best.fp32.pt`) into a model of matching shape (see `head_shape`), in
+    eval mode on `device`. For the reparameterized fp16 runtime checkpoints,
+    see `behavior._load_pose2d_model`.
+    """
+    state_dict = torch.load(checkpoint_path, map_location=device)
+    n_keypoints, head_channels = head_shape(state_dict)
+    model = RepVGGPoseModel(
+        n_keypoints, pretrained_backbone=False, head_channels=head_channels
+    )
+    model.load_state_dict(state_dict)
+    return model.to(device).eval()

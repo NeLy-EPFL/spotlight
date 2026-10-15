@@ -13,6 +13,7 @@ from .parallel import resolve_num_workers as resolve_num_workers
 from .nn_export import export_neural_network_model as export_neural_network_model
 
 from .video import get_video_info as get_video_info
+from .video import iter_video_frames_gray as iter_video_frames_gray
 from .video import write_video as write_video
 from .video import pad_to_macroblock as pad_to_macroblock
 from .video import StreamingVideoWriter as StreamingVideoWriter
@@ -26,6 +27,7 @@ __all__ = [
     "resolve_num_workers",
     "export_neural_network_model",
     "get_video_info",
+    "iter_video_frames_gray",
     "write_video",
     "pad_to_macroblock",
     "StreamingVideoWriter",

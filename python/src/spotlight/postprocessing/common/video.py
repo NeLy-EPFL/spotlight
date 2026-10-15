@@ -1,4 +1,5 @@
-"""Video I/O helpers: read metadata, write encoded video via `pvio`.
+"""Video I/O helpers: read metadata, stream decoded frames via ffmpeg, write
+encoded video via `pvio`.
 
 `pvio.write_frames_to_video` wants a materialized, re-iterable frame list
 (it calls `len()` and may iterate twice, for the NVENC->libx264 fallback),
@@ -16,7 +17,9 @@ internally (`decode_and_align_all_behavior_frames`'s own temp-dir pattern).
 
 import logging
 import shutil
+import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import cv2
@@ -65,6 +68,43 @@ def get_video_info(video_path: Path):
     video.release()
 
     return width, height, frame_count
+
+
+def iter_video_frames_gray(
+    video_path: Path, crop_size: tuple[int, int], chunk_size: int
+) -> Iterator[np.ndarray]:
+    """Decodes `video_path` with ffmpeg, yielding chunks of up to `chunk_size`
+    grayscale frames, `(n, height, width)` uint8, cropped to their top-left
+    `crop_size` `(width, height)` (e.g. to undo `pad_to_macroblock`).
+
+    ffmpeg decodes in its own process, so decoding overlaps with whatever the
+    caller does with each chunk.
+    """
+    width, height = crop_size
+    command = [
+        "ffmpeg", "-loglevel", "error", "-nostdin", "-i", str(video_path),
+        "-vf", f"crop={width}:{height}:0:0", "-f", "rawvideo", "-pix_fmt", "gray",
+        "-",
+    ]  # fmt: skip
+    frame_bytes = width * height
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
+        while True:
+            data = process.stdout.read(frame_bytes * chunk_size)
+            if len(data) % frame_bytes:
+                raise RuntimeError(f"Truncated frame while decoding {video_path}")
+            if data:
+                # A writable copy, so callers can wrap it with `torch.from_numpy`.
+                yield np.frombuffer(bytearray(data), np.uint8).reshape(
+                    -1, height, width
+                )
+            if len(data) < frame_bytes * chunk_size:
+                break
+        if process.wait() != 0:
+            raise RuntimeError(
+                f"ffmpeg failed on {video_path}: {process.stderr.read().decode()}"
+            )
 
 
 def write_video(
