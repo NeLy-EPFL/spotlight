@@ -10,7 +10,7 @@ This produced the variants table in this directory's README.
 
 Usage:
     python scripts/postprocessing/model_training/pose2d/evaluate_heldout.py \\
-        iter2b:450 iter2b_h128:450 iter2b_in384:384
+        iter2b iter2b_h128 iter2c
 """
 
 import json
@@ -20,11 +20,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-import torch.nn.functional as F
 import tyro
 
 from spotlight.postprocessing.pose2d.constants import ALIGNED_FRAME_SIZE, INPUT_SIZE
-from spotlight.postprocessing.pose2d.decode import decode_heatmaps
+from spotlight.postprocessing.pose2d.inference import predict_poses
 from spotlight.postprocessing.pose2d.io_utils import (
     load_pose_h5,
     parse_trial_identity,
@@ -49,20 +48,6 @@ def load_cached_frames(video_path: str, frame_idxs) -> np.ndarray:
     )
 
 
-@torch.no_grad()
-def predict_heatmaps(
-    model: torch.nn.Module, frames: np.ndarray, input_size: int, batch_size: int = 50
-) -> torch.Tensor:
-    heatmaps = []
-    for start in range(0, len(frames), batch_size):
-        batch = torch.from_numpy(frames[start : start + batch_size, None]) / 255.0
-        batch = F.interpolate(
-            batch, size=(input_size, input_size), mode="bilinear", align_corners=False
-        )
-        heatmaps.append(model(batch.repeat(1, 3, 1, 1)))
-    return torch.cat(heatmaps)
-
-
 def main(
     models: tyro.conf.Positional[list[str]],
     split_round: str = "iter2b",
@@ -74,13 +59,12 @@ def main(
     """Print held-out error and jitter for each checkpoint and decode window.
 
     Args:
-        models: `<round>:<input_size>` per checkpoint, e.g. `iter2b_h128:450`,
-            read from `checkpoints/<round>/<checkpoint_name>`.
+        models: Round names, e.g. `iter2b_h128`, each read from
+            `checkpoints/<round>/<checkpoint_name>`.
         split_round: Round whose `train_val_split.json` and validation
             `*_pose.h5` files (under `labels/rounds/`) define the held-out
             frames.
-        checkpoint_name: Checkpoint file in each round's directory
-            (`best.pt` for rounds up to iter2c, `best.fp32.pt` after).
+        checkpoint_name: Checkpoint file in each round's directory.
         jitter_start: First frame of each jitter trial's stretch.
         jitter_n_frames: Consecutive frames per jitter trial.
         decode_windows: Sub-pixel decoding windows to compare (1 is argmax).
@@ -106,37 +90,26 @@ def main(
         for trial in JITTER_TRIALS
     ]
 
-    for spec in models:
-        name, input_size = spec.split(":")
-        input_size = int(input_size)
+    # Cached frames are `INPUT_SIZE`; labels are in aligned-frame pixels.
+    scale = ALIGNED_FRAME_SIZE / INPUT_SIZE
+    for name in models:
         model = load_pose_model(DATA_ROOT / "checkpoints" / name / checkpoint_name)
         head_channels = model.head.head.in_channels
-        val_heatmaps = predict_heatmaps(model, val_frames, input_size)
-        jitter_heatmaps = [
-            predict_heatmaps(model, f, input_size) for f in jitter_frames
-        ]
-        scale = ALIGNED_FRAME_SIZE / val_heatmaps.shape[-1]
         for window in decode_windows:
-            predicted = decode_heatmaps(val_heatmaps, window)[0].numpy() * scale
-            error = np.linalg.norm(predicted - val_points, axis=-1)
+            predicted = predict_poses(model, val_frames, decode_window=window)[0]
+            error = np.linalg.norm(predicted * scale - val_points, axis=-1)
             error = error[~np.isnan(error)]
             jitter = np.mean(
                 [
-                    np.sqrt(
-                        np.mean(
-                            np.diff(
-                                decode_heatmaps(h, window)[0].numpy() * scale,
-                                n=2,
-                                axis=0,
-                            )
-                            ** 2
-                        )
+                    np.sqrt(np.mean(np.diff(poses * scale, n=2, axis=0) ** 2))
+                    for poses in (
+                        predict_poses(model, f, decode_window=window)[0]
+                        for f in jitter_frames
                     )
-                    for h in jitter_heatmaps
                 ]
             )
             print(
-                f"{name:18s} in{input_size} h{head_channels} w{window} | "
+                f"{name:18s} h{head_channels} w{window} | "
                 f"err mean {np.mean(error):5.2f} median {np.median(error):5.2f} "
                 f"p90 {np.percentile(error, 90):5.2f} | jitter {jitter:5.2f}",
                 flush=True,

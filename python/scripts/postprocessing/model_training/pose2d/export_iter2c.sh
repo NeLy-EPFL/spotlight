@@ -1,7 +1,5 @@
 #!/bin/bash -l
-# Exports iter2c/best.pt (trained with this pipeline's poseforge2 copy, which
-# named it best.pt rather than best.fp32.pt) for deployment, next to it in
-# checkpoints/iter2c/:
+# Exports iter2c/best.pt for deployment, next to it in checkpoints/iter2c/:
 #   - best.{fp32,fp16}.{onnx,torchscript.pt}: the bare heatmap model;
 #   - best.fp16.pt: plain fp16 state_dict for Spotlight's postprocess-recording;
 #   - best.realtime{450,900}.{fp32,fp16}.{onnx,torchscript.pt}: the realtime

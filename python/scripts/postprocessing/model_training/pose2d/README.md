@@ -4,7 +4,7 @@ This directory is the canonical home of the 2D pose model's development pipeline
 
 ## Tools
 
-Reusable, general-purpose CLI tools for the Spotlight 2D pose pipeline: from raw SLEAP predictions, through a human-in-the-loop correction/retraining loop, to a trained `RepVGGPoseModel` checkpoint. Each takes `--input-path`/`--output-path` and other CLI args (run `--help` on any of them for the full list) and aborts if its output already exists unless `--override` is passed. Library code (`model.py`, `dataset.py`, `augment.py`, `io_utils.py`, `geometry.py`, `constants.py`, `decode.py`, `filters.py`, `export.py`) lives in `src/spotlight/postprocessing/pose2d/`. Run everything from `python/`, where `bulk_data` is a symlink to `/mnt/datassd/spotlight/bulk_data` on Sibo's workstation.
+Reusable, general-purpose CLI tools for the Spotlight 2D pose pipeline: from raw SLEAP predictions, through a human-in-the-loop correction/retraining loop, to a trained `RepVGGPoseModel` checkpoint. Each takes `--input-path`/`--output-path` and other CLI args (run `--help` on any of them for the full list) and aborts if its output already exists unless `--override` is passed. Library code (`model.py`, `dataset.py`, `augment.py`, `io_utils.py`, `geometry.py`, `constants.py`, `decode.py`, `inference.py`, `filters.py`, `export.py`) lives in `src/spotlight/postprocessing/pose2d/`. To run a model in your own code, load either checkpoint format (training-time `best.pt` or the fused `*.fp16.pt`) with `model.load_pose_model` and pass grayscale crops to `inference.predict_poses`. Run everything from `python/`, where `bulk_data` is a symlink to `/mnt/datassd/spotlight/bulk_data` on Sibo's workstation.
 
 ### Legacy SLEAP env
 
@@ -31,7 +31,7 @@ Once a trial has a dense pose `.h5`, the `RepVGGPoseModel` tools take over: `cac
 
 ### Checkpoints and export
 
-`train.py` saves `best.fp32.pt`/`last.fp32.pt` (training-time RepVGG state dicts) and, whenever training stops, exports them via `pose2d.export.export_checkpoint`: a fused fp16 `state_dict` (`<stem>.fp16.pt`, this project's runtime format), TorchScript (for loading in a different codebase without it), and ONNX. `export_model.py` does the same for any checkpoint, `--also-fp32` adds fp32 TorchScript and ONNX, and `--realtime` exports the realtime graph (see below). Rounds up to iter2c were trained with this pipeline's poseforge2 copy, which named its checkpoints `best.pt`/`last.pt`; scripts that read those existing checkpoints use that name.
+`train.py` saves `best.pt`/`last.pt` (training-time RepVGG state dicts) and, whenever training stops, exports them via `pose2d.export.export_checkpoint`: a fused fp16 `state_dict` (`<stem>.fp16.pt`, this project's runtime format), TorchScript (for loading in a different codebase without it), and ONNX. `export_model.py` does the same for any checkpoint, `--also-fp32` adds fp32 TorchScript and ONNX, and `--realtime` exports the realtime graph (see below).
 
 ### Decoding and real-time inference
 
@@ -43,7 +43,7 @@ For real-time use (e.g. a TensorRT engine), `export_model.py --realtime [--frame
 
 ### Cheaper architectures
 
-`train.py --head-channels N` narrows the heatmap head (default 256) and `--input-size S` trains at a smaller input (default 450; cached 450px frames are resized on the fly, heatmaps shrink to about S/7.5). `export_model.py` takes the same `--input-size`. To fine-tune a narrower head from a trained checkpoint, first run `prune_head.py` on it (keeps the head channels with the largest BatchNorm `|gamma|`) and pass its output as `--init-checkpoint-path`; a randomly initialized head learns far more slowly on the few hand labels. A smaller input needs a higher `--backbone-lr-scale` (0.1) than a same-size fine-tune, since a model trained at 450 does poorly at other scales. All tools read the head width (and keypoint count) from the checkpoint itself (`model.load_pose_model`, or `model.head_shape` for the runtime format); `train.py` defaults `--head-channels` to its `--init-checkpoint-path`'s. The inference tools other than `export_model.py` still assume a 450px input.
+`train.py --head-channels N` narrows the heatmap head (default 256). To fine-tune a narrower head from a trained checkpoint, first run `prune_head.py` on it (keeps the head channels with the largest BatchNorm `|gamma|`) and pass its output as `--init-checkpoint-path`; a randomly initialized head learns far more slowly on the few hand labels. All tools read the head width (and keypoint count) from the checkpoint itself (`model.load_pose_model`); `train.py` defaults `--head-channels` to its `--init-checkpoint-path`'s. The model input size is fixed at `constants.INPUT_SIZE` (450): the model is fully convolutional, so a checkpoint doesn't record the size it was trained at, and every tool resizes its frames to 450.
 
 ## Caller scripts
 
@@ -55,7 +55,7 @@ Say the last round is `<prev>` and the new one is `<next>`:
 
 1. **Sample predictions:** copy the latest `run_inference_iter*.sh` to `run_inference_<prev>.sh`, then set `CHECKPOINT_PATH`, `OUTPUT_DIR`, and `OUTPUT_SUFFIX` to `<prev>`, and append the previous round's corrected `.slp` to `--corrected-slp-paths`. Run it.
 2. **Correct:** open `labels/rounds/<prev>/merged_pose2d_<prev>_sample_predictions.slp` in the SLEAP GUI, fix it, and save it next to it as `..._corrected.slp`.
-3. **Train:** copy the latest `run_training_iter*.sh` to `run_training_<next>.sh`, then set `CORRECTED_SLP` (step 2's output), `INIT_CHECKPOINT_PATH` (`<prev>/best.fp32.pt`, or `best.pt` for rounds up to iter2c), `DATA_DIR`, and the checkpoint directory to `<next>`. Run it, and check the QA video it renders.
+3. **Train:** copy the latest `run_training_iter*.sh` to `run_training_<next>.sh`, then set `CORRECTED_SLP` (step 2's output), `INIT_CHECKPOINT_PATH` (`<prev>/best.pt`), `DATA_DIR`, and the checkpoint directory to `<next>`. Run it, and check the QA video it renders.
 4. **Ship:** copy the `<stem>.fp16.pt` that `train.py` exports to `src/spotlight/assets/models/` for `postprocess-recording`, and export the realtime graph for real-time use. `export_iter2c.sh` does all exports for one checkpoint; optionally, copy `run_inference_final_iter2c.sh` to re-predict every frame of the training trials.
 
 Each round trains only on the latest corrected `.slp`, not on the union of all rounds' corrections.
@@ -102,7 +102,7 @@ On GPU, the 128-channel head saves only 5–7%. CUDA graphs save about 0.04 ms; 
 
 ### Cheaper architecture variants (iter2b_*)
 
-`run_training_iter2b_variants.sh` fine-tunes iter2b into smaller-input and narrower-head variants on iter2b's own split (see its header for the recipe; it was run on CPU, the four first variants in parallel). `run_qa_iter2b_h128.sh` is the QA pass for the most promising one, into `labels/rounds/iter2b_h128/`. `evaluate_heldout.py` computes held-out accuracy and jitter for a list of checkpoints. Results on iter2b's 61 held-out labeled frames (aligned-frame px, 5x5 sub-pixel decoding), jitter on 2x600 consecutive frames, and batch-1 CPU latency (ONNX Runtime, 8 threads, i9-11900K, realtime graph with a uint8 900px frame in):
+`run_training_iter2b_variants.sh` fine-tunes iter2b into smaller-input and narrower-head variants on iter2b's own split (see its header for the recipe; it was run on CPU, the four first variants in parallel). `train.py`'s `--input-size` option, which the smaller-input variants used, was removed afterwards since none was shipped, so this script no longer runs as is. `run_qa_iter2b_h128.sh` is the QA pass for the most promising one, into `labels/rounds/iter2b_h128/`. `evaluate_heldout.py` computes held-out accuracy and jitter for a list of checkpoints. Results on iter2b's 61 held-out labeled frames (aligned-frame px, 5x5 sub-pixel decoding), jitter on 2x600 consecutive frames, and batch-1 CPU latency (ONNX Runtime, 8 threads, i9-11900K, realtime graph with a uint8 900px frame in):
 
 | Model | Input | Head | Mean err | Median | p90 | Jitter | CPU latency |
 | --- | --- | --- | --- | --- | --- | --- | --- |

@@ -7,7 +7,7 @@ Reads one or more per-trial dense pose `.h5` files (see
 True, since only labeled frames have ground truth and the rest of a
 trial's video is unused for training. Frame images come from
 `cache_video_frames.py`'s JPEG cache (see `cache_all_trial_frames.py`),
-already resized to `input_size`, keyed by the trial's genotype/fly_trial
+already resized to `INPUT_SIZE`, keyed by the trial's genotype/fly_trial
 (parsed from the `.h5`'s own `video_path` attr, not read from the source
 video itself, which decoding/seeking into repeatedly was measured far
 slower).
@@ -34,7 +34,7 @@ from spotlight.postprocessing.pose2d.io_utils import (
 
 
 def cached_labeled_frames(
-    h5_path: Path, frame_cache_root: Path, input_size: int
+    h5_path: Path, frame_cache_root: Path
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """This trial's labeled frame images, keypoints, and node names.
 
@@ -42,23 +42,22 @@ def cached_labeled_frames(
         h5_path: This trial's dense pose `.h5` (see `save_pose_h5`).
         frame_cache_root: Root directory `cache_video_frames.py` wrote into
             (one subdirectory per trial, one per size within that; see
-            `caller_scripts/cache_all_trial_frames.py`).
-        input_size: Resolution the frame cache was built at; must match an
-            existing `<input_size>x<input_size>` subdirectory per trial.
+            `cache_all_trial_frames.py`); must have an
+            `<INPUT_SIZE>x<INPUT_SIZE>` subdirectory per trial.
 
     Returns:
-        images: `(n_labeled, input_size, input_size)` uint8.
+        images: `(n_labeled, INPUT_SIZE, INPUT_SIZE)` uint8.
         points: `(n_labeled, n_nodes, 2)` float32, rescaled from the `.h5`'s
-            native `ALIGNED_FRAME_SIZE` scale to `input_size`.
+            native `ALIGNED_FRAME_SIZE` scale to `INPUT_SIZE`.
         node_names: Skeleton node name per column of `points`.
     """
     data = load_pose_h5(h5_path)
     label_idxs = np.flatnonzero(data["is_label"])
-    points = data["poses"][label_idxs] * (input_size / ALIGNED_FRAME_SIZE)
+    points = data["poses"][label_idxs] * (INPUT_SIZE / ALIGNED_FRAME_SIZE)
 
     genotype, fly_trial = parse_trial_identity(data["video_path"])
     frame_dir = (
-        frame_cache_root / f"{genotype}__{fly_trial}" / f"{input_size}x{input_size}"
+        frame_cache_root / f"{genotype}__{fly_trial}" / f"{INPUT_SIZE}x{INPUT_SIZE}"
     )
 
     images = []
@@ -127,12 +126,10 @@ class PoseDataset(Dataset):
         frame_cache_root: Path,
         train: bool,
         heatmap_size: int,
-        input_size: int = INPUT_SIZE,
         heatmap_sigma: float = HEATMAP_SIGMA,
         seed: int = 0,
     ) -> None:
         self.train = train
-        self.input_size = input_size
         self.heatmap_size = heatmap_size
         self.heatmap_sigma = heatmap_sigma
         self.rng = np.random.default_rng(seed)
@@ -141,7 +138,7 @@ class PoseDataset(Dataset):
         node_names = None
         for h5_path in h5_paths:
             images, points, trial_node_names = cached_labeled_frames(
-                h5_path, frame_cache_root, input_size
+                h5_path, frame_cache_root
             )
             if node_names is None:
                 node_names = trial_node_names
@@ -172,7 +169,7 @@ class PoseDataset(Dataset):
             image = image[:, :, 0]
         image = np.repeat(image[:, :, np.newaxis], 3, axis=-1)
 
-        heatmap_points = points * (self.heatmap_size / self.input_size)
+        heatmap_points = points * (self.heatmap_size / INPUT_SIZE)
         heatmaps = points_to_heatmaps(
             heatmap_points, self.heatmap_size, self.heatmap_sigma
         )

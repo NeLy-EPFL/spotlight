@@ -101,7 +101,7 @@ python "$repo_root/scripts/postprocessing/model_training/pose2d/train.py" \
 
 echo "=== QA: full-trial inference on $QA_TRIAL_STEM at $(date) ==="
 python "$tools_dir/predict_unlabeled_frames.py" \
-    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
+    --checkpoint-path "$checkpoint_dir/best.pt" \
     --input-path "$repo_root/$QA_DATA_ROOT/${QA_TRIAL_STEM}_pose.h5" \
     --frame-cache-root "$frame_cache_root" \
     --skeleton-json-path "$repo_root/$METADATA_JSON" \
@@ -112,7 +112,7 @@ python "$tools_dir/predict_unlabeled_frames.py" \
 echo "=== QA: rendering summary video at $(date) ==="
 python "$tools_dir/visualize_predictions.py" \
     --input-path "$data_dir/${QA_TRIAL_STEM}_qa_full.h5" \
-    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
+    --checkpoint-path "$checkpoint_dir/best.pt" \
     --frame-cache-root "$frame_cache_root" \
     --skeleton-json-path "$repo_root/$METADATA_JSON" \
     --output-path "$data_dir/${QA_TRIAL_STEM}_qa_full_viz.mp4" \

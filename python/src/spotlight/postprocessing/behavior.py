@@ -3,7 +3,7 @@ model (replacing the old SLEAP-based 3-keypoint aligner), align/crop each
 frame, and (in the same streaming pass, no video round-trip) run the
 pose2d model on the aligned crop and warp whichever muscle frames land in
 the current chunk. Both models load as plain (eager) checkpoints (see
-`_load_localization_model`/`_load_pose2d_model`), not the TorchScript/ONNX
+`_load_localization_model`/`pose2d.model.load_pose_model`), not the TorchScript/ONNX
 exports `common.nn_export.export_neural_network_model` also produces (those
 are for other codebases/runtimes, not this one).
 
@@ -27,7 +27,6 @@ import cv2
 import h5py
 import numpy as np
 import torch
-import torch.nn.functional as F
 from joblib import Parallel, delayed
 from scipy.ndimage import gaussian_filter1d
 
@@ -47,16 +46,9 @@ from spotlight.postprocessing.localization.constants import (
     SCALE_FACTOR as LOCALIZATION_SCALE_FACTOR,
 )
 from spotlight.postprocessing.localization.model import TinyLocalizationModel
-from spotlight.postprocessing.pose2d.constants import (
-    INPUT_SIZE as POSE2D_INPUT_SIZE,
-)
-from spotlight.postprocessing.pose2d.decode import decode_heatmaps
+from spotlight.postprocessing.pose2d.inference import predict_poses
 from spotlight.postprocessing.pose2d.io_utils import save_pose_h5
-from spotlight.postprocessing.pose2d.model import (
-    RepVGGPoseModel,
-    head_shape,
-    import_timm,
-)
+from spotlight.postprocessing.pose2d.model import load_pose_model
 
 # See `scripts/postprocessing/model_training/localization/visualize_predictions.py`'s own
 # FLIP_DECISION_THRESHOLD: the model's own sigmoid decision boundary,
@@ -127,27 +119,6 @@ def _load_localization_model(
     return model
 
 
-def _load_pose2d_model(checkpoint_path: Path, device: str) -> RepVGGPoseModel:
-    """Loads a plain fp16 `RepVGGPoseModel` checkpoint (see `pose2d.export.
-    export_checkpoint`), upcast/re-cast the same way as
-    `_load_localization_model`. The checkpoint is already RepVGG-
-    reparameterized (fused inference-time convs, not the multi-branch
-    training-time ones), so the model must be reparameterized before
-    `load_state_dict` to match. The keypoint count and head width are read
-    from the checkpoint itself (see `model.head_shape`)."""
-    state_dict = torch.load(checkpoint_path, map_location="cpu")
-    n_keypoints, head_channels = head_shape(state_dict)
-    model = RepVGGPoseModel(
-        n_keypoints, pretrained_backbone=False, head_channels=head_channels
-    )
-    model.eval()
-    model = import_timm().utils.reparameterize_model(model)
-    model.load_state_dict(state_dict)
-    model = model.to(device)
-    if device == "cuda":
-        model = model.half()
-    return model
-
 
 def _run_localization_batch(
     model: TinyLocalizationModel, frames: list[np.ndarray], device: str
@@ -158,8 +129,8 @@ def _run_localization_batch(
     width, height = LOCALIZATION_OUTPUT_SIZE
     batch = np.stack([cv2.resize(f, (width, height)) for f in frames])
     batch = np.repeat(batch[:, :, :, None], 3, axis=-1)
-    # Matches the model's own weight dtype (see `_load_localization_model`/
-    # `_load_pose2d_model`): fp16 on GPU, fp32 on CPU.
+    # Matches the model's own weight dtype (see `_load_localization_model`):
+    # fp16 on GPU, fp32 on CPU.
     dtype = torch.float16 if device == "cuda" else torch.float32
     tensor = torch.from_numpy(batch).permute(0, 3, 1, 2).to(device=device, dtype=dtype)
     tensor = tensor / 255.0
@@ -175,46 +146,6 @@ def _run_localization_batch(
     flipped_prob = torch.sigmoid(pred_flip_logit).float().cpu().numpy()[:, 0]
     return raw_points, flipped_prob
 
-
-def _run_pose2d_batch(
-    model: RepVGGPoseModel,
-    frames: np.ndarray,
-    device: str,
-    batch_size: int,
-    decode_window: int,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Runs the pose2d model on aligned crops, resizing them to its input size
-    and decoding its heatmaps (see `decode.decode_heatmaps`) on `device`.
-
-    Args:
-        frames: `(n, crop_dim, crop_dim)` uint8 aligned crops.
-        decode_window: See `decode.decode_heatmaps` (1 is a plain argmax).
-
-    Returns:
-        `(poses, keypoint_scores)`: `(n, n_keypoints, 2)` in the aligned
-        crop's own pixel space, and `(n, n_keypoints)`.
-    """
-    crop_dim = frames.shape[-1]
-    # Matches the model's own weight dtype (see `_load_localization_model`/
-    # `_load_pose2d_model`): fp16 on GPU, fp32 on CPU.
-    dtype = torch.float16 if device == "cuda" else torch.float32
-    all_poses, all_scores = [], []
-    for start in range(0, len(frames), batch_size):
-        batch = torch.from_numpy(frames[start : start + batch_size]).to(device)
-        batch = batch[:, None].float() / 255.0
-        # Bilinear without antialiasing matches `cv2.resize`'s default
-        # (exactly so at the usual 2x downsampling, 900 to 450).
-        batch = F.interpolate(
-            batch, size=(POSE2D_INPUT_SIZE, POSE2D_INPUT_SIZE), mode="bilinear",
-            align_corners=False,
-        )  # fmt: skip
-        batch = batch.expand(-1, 3, -1, -1).to(dtype)
-        with torch.no_grad():
-            heatmaps = model(batch)
-            points, scores = decode_heatmaps(heatmaps, decode_window)
-        all_poses.append((points * (crop_dim / heatmaps.shape[-1])).cpu().numpy())
-        all_scores.append(scores.cpu().numpy())
-    return np.concatenate(all_poses), np.concatenate(all_scores)
 
 
 def _prefetch[T](items: Iterable[T], n: int = 2) -> Iterator[T]:
@@ -267,7 +198,7 @@ def run_pose2d_on_aligned_video(
         pose2d_batch_size, POSE2D_BATCH_SIZE_VRAM_FRACTION, device
     )
     node_names = json.loads(pose2d_skeleton_json_path.read_text())["node_names"]
-    model = _load_pose2d_model(pose2d_checkpoint_path, device)
+    model = load_pose_model(pose2d_checkpoint_path, device, half=device == "cuda")
     logger.info(
         f"pose2d on {aligned_video_path}: device={device}, batch_size={batch_size}, "
         f"decode_window={pose2d_decode_window}"
@@ -282,9 +213,7 @@ def run_pose2d_on_aligned_video(
     ):
         t1 = time.perf_counter()
         timers["wait_for_frames"] += t1 - t0
-        poses, scores = _run_pose2d_batch(
-            model, frames, device, batch_size, pose2d_decode_window
-        )
+        poses, scores = predict_poses(model, frames, batch_size, pose2d_decode_window)
         all_poses.append(poses)
         all_scores.append(scores)
         n_done += len(frames)
@@ -536,7 +465,7 @@ def process_behavior_pipeline(
         pose2d_node_names = json.loads(pose2d_skeleton_json_path.read_text())[
             "node_names"
         ]
-        pose2d_model = _load_pose2d_model(pose2d_checkpoint_path, device)
+        pose2d_model = load_pose_model(pose2d_checkpoint_path, device, half=device == "cuda")
 
     muscle_writer = None
     if run_muscle:
@@ -664,10 +593,9 @@ def process_behavior_pipeline(
 
         if run_pose2d:
             t0 = _tick()
-            poses, scores = _run_pose2d_batch(
-                pose2d_model, aligned_batch, device, pose2d_batch_size,
-                pose2d_decode_window,
-            )  # fmt: skip
+            poses, scores = predict_poses(
+                pose2d_model, aligned_batch, pose2d_batch_size, pose2d_decode_window
+            )
             timers["pose2d_infer"] += _tick() - t0
             all_pose2d_poses.append(poses)
             all_pose2d_scores.append(scores)

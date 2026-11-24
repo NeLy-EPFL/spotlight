@@ -12,7 +12,7 @@ output coordinates are in that crop's pixels.
 
 Usage:
     python scripts/postprocessing/model_training/pose2d/infer.py \\
-        --checkpoint-path bulk_data/.../best.fp32.pt \\
+        --checkpoint-path bulk_data/.../best.pt \\
         --video-path .../postprocessed/aligned_behavior_video.mp4 \\
         --skeleton-json-path <JSON file from extract_metadata_from_initial_slp.py> \\
         --output-path predictions.h5
@@ -21,7 +21,6 @@ Usage:
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 import sleap_io as sio
 import torch
@@ -29,14 +28,9 @@ import tyro
 from loguru import logger
 from tqdm import tqdm
 
-from spotlight.postprocessing.pose2d.constants import (
-    ALIGNED_FRAME_SIZE,
-    INPUT_SIZE,
-)
-from spotlight.postprocessing.pose2d.decode import (
-    DEFAULT_DECODE_WINDOW,
-    decode_heatmaps,
-)
+from spotlight.postprocessing.pose2d.constants import ALIGNED_FRAME_SIZE
+from spotlight.postprocessing.pose2d.decode import DEFAULT_DECODE_WINDOW
+from spotlight.postprocessing.pose2d.inference import predict_poses
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
     load_skeleton_json,
@@ -58,8 +52,8 @@ def main(
     """Run inference on every frame of `video_path`.
 
     Args:
-        checkpoint_path: Trained `RepVGGPoseModel` state dict (`train.py`'s
-            `best.fp32.pt`/`last.fp32.pt`).
+        checkpoint_path: `RepVGGPoseModel` checkpoint, in either format (see
+            `model.load_pose_model`).
         video_path: Aligned-domain video to run inference on.
         skeleton_json_path: JSON file with the target skeleton, from
             `extract_metadata_from_initial_slp.py` (only its node
@@ -106,32 +100,19 @@ def main(
     is_tty = sys.stdout.isatty()
     iterator = tqdm(starts, mininterval=1.0) if is_tty else starts
 
-    with torch.no_grad():
-        for batch_idx, start in enumerate(iterator):
-            end = min(start + batch_size, n_frames)
-            batch = np.stack([video[i] for i in range(start, end)])
-            if batch.shape[-1] == 1:
-                batch = np.repeat(batch, 3, axis=-1)
-            batch = np.stack(
-                [
-                    cv2.resize(f[:crop_size, :crop_size], (INPUT_SIZE, INPUT_SIZE))
-                    for f in batch
-                ]
-            )
-            tensor = (
-                torch.from_numpy(batch).permute(0, 3, 1, 2).float().to(device) / 255.0
-            )
+    for batch_idx, start in enumerate(iterator):
+        end = min(start + batch_size, n_frames)
+        # Grayscale video: every channel is the same, so take the first.
+        frames = np.stack(
+            [video[i][:crop_size, :crop_size, 0] for i in range(start, end)]
+        )
+        points, scores = predict_poses(model, frames, batch_size, decode_window)
+        poses[start:end] = points
+        keypoint_scores[start:end] = scores
+        instance_score[start:end] = scores.mean(axis=1)
 
-            heatmaps = model(tensor)
-            heatmap_scale = crop_size / heatmaps.shape[-1]
-            points, scores = decode_heatmaps(heatmaps, decode_window)
-            scores = scores.cpu().numpy()
-            poses[start:end] = points.cpu().numpy() * heatmap_scale
-            keypoint_scores[start:end] = scores
-            instance_score[start:end] = scores.mean(axis=1)
-
-            if not is_tty and batch_idx % log_every == 0:
-                logger.info(f"{start}/{n_frames} frames")
+        if not is_tty and batch_idx % log_every == 0:
+            logger.info(f"{start}/{n_frames} frames")
 
     save_pose_h5(
         output_path, poses, keypoint_scores, instance_score,

@@ -23,7 +23,7 @@ filename.
 
 Usage:
     python scripts/postprocessing/model_training/pose2d/predict_unlabeled_frames.py \\
-        --checkpoint-path bulk_data/.../best.fp32.pt \\
+        --checkpoint-path bulk_data/.../best.pt \\
         --input-path bulk_data/.../<trial>_pose.h5 \\
         --frame-cache-root bulk_data/motion_prior/2dpose_model/frame_cache \\
         --skeleton-json-path bulk_data/.../labels/metadata.json \\
@@ -47,10 +47,8 @@ from spotlight.postprocessing.pose2d.constants import (
     ALIGNED_FRAME_SIZE,
     INPUT_SIZE,
 )
-from spotlight.postprocessing.pose2d.decode import (
-    DEFAULT_DECODE_WINDOW,
-    decode_heatmaps,
-)
+from spotlight.postprocessing.pose2d.decode import DEFAULT_DECODE_WINDOW
+from spotlight.postprocessing.pose2d.inference import predict_poses
 from spotlight.postprocessing.pose2d.io_utils import (
     check_output_path,
     load_pose_h5,
@@ -207,34 +205,28 @@ def main(
     is_tty = sys.stdout.isatty()
     iterator = tqdm(starts, mininterval=1.0) if is_tty else starts
 
-    with torch.no_grad():
-        for batch_idx, start in enumerate(iterator):
-            batch_idxs = predict_idxs[start : start + batch_size]
-            frames = []
-            for frame_idx in batch_idxs:
-                frame_path = frame_dir / f"frame_{frame_idx:09d}.jpg"
-                frame = cv2.imread(str(frame_path), cv2.IMREAD_UNCHANGED)
-                if frame is None:
-                    raise SystemExit(
-                        f"Missing cached frame {frame_path}; run "
-                        "cache_all_trial_frames.py first."
-                    )
-                frames.append(frame)
-            batch = np.repeat(np.stack(frames)[:, :, :, None], 3, axis=-1)
-            tensor = (
-                torch.from_numpy(batch).permute(0, 3, 1, 2).float().to(device) / 255.0
-            )
+    for batch_idx, start in enumerate(iterator):
+        batch_idxs = predict_idxs[start : start + batch_size]
+        frames = []
+        for frame_idx in batch_idxs:
+            frame_path = frame_dir / f"frame_{frame_idx:09d}.jpg"
+            frame = cv2.imread(str(frame_path), cv2.IMREAD_UNCHANGED)
+            if frame is None:
+                raise SystemExit(
+                    f"Missing cached frame {frame_path}; run "
+                    "cache_all_trial_frames.py first."
+                )
+            frames.append(frame)
+        points, scores = predict_poses(
+            model, np.stack(frames), batch_size, decode_window
+        )
+        # Cached frames are `INPUT_SIZE`; labels are in aligned-frame pixels.
+        poses[batch_idxs] = points * (ALIGNED_FRAME_SIZE / INPUT_SIZE)
+        keypoint_scores[batch_idxs] = scores
+        instance_score[batch_idxs] = scores.mean(axis=1)
 
-            heatmaps = model(tensor)
-            heatmap_scale = ALIGNED_FRAME_SIZE / heatmaps.shape[-1]
-            points, scores = decode_heatmaps(heatmaps, decode_window)
-            scores = scores.cpu().numpy()
-            poses[batch_idxs] = points.cpu().numpy() * heatmap_scale
-            keypoint_scores[batch_idxs] = scores
-            instance_score[batch_idxs] = scores.mean(axis=1)
-
-            if not is_tty and batch_idx % log_every == 0:
-                logger.info(f"{start}/{len(predict_idxs)} frames")
+        if not is_tty and batch_idx % log_every == 0:
+            logger.info(f"{start}/{len(predict_idxs)} frames")
 
     save_pose_h5(
         output_h5_path,

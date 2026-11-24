@@ -29,9 +29,9 @@ def export_neural_network_model(
 
     Saves `<output_stem>.fp16.pt`, `<output_stem>.fp16.torchscript.pt`, and
     `<output_stem>.fp16.onnx`. `<output_stem>.fp16.pt` is this project's own
-    runtime format (see `behavior._load_localization_model`/`_load_pose2d_
-    model`): a plain `state_dict`, loadable only with `model_fp32`'s own
-    class already defined and instantiated. `<output_stem>.fp16.torchscript.
+    runtime format (see `behavior._load_localization_model` and
+    `pose2d.model.load_pose_model`): a plain `state_dict`, loadable only with
+    `model_fp32`'s own class already defined and instantiated. `<output_stem>.fp16.torchscript.
     pt` is self-contained (loadable via `torch.jit.load`, no model class
     needed), for a different codebase's own PyTorch inference code.
     `<output_stem>.fp16.onnx` is for running outside of PyTorch entirely.

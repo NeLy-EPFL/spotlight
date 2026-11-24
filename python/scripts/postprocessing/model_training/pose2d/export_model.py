@@ -10,11 +10,11 @@ way; this is for other variants, e.g. realtime graphs at several frame sizes.
 
 Usage:
     python scripts/postprocessing/model_training/pose2d/export_model.py \\
-        --checkpoint-path bulk_data/.../best.fp32.pt \\
+        --checkpoint-path bulk_data/.../best.pt \\
         --output-stem bulk_data/.../best
     python scripts/postprocessing/model_training/pose2d/export_model.py \\
         --realtime --frame-size 900 \\
-        --checkpoint-path bulk_data/.../best.fp32.pt \\
+        --checkpoint-path bulk_data/.../best.pt \\
         --output-stem bulk_data/.../best.realtime900
 """
 
@@ -37,7 +37,6 @@ def main(
     realtime: bool = False,
     frame_size: int = INPUT_SIZE,
     decode_window: int = DEFAULT_DECODE_WINDOW,
-    input_size: int = INPUT_SIZE,
     also_fp32: bool = False,
 ) -> None:
     """Export a trained checkpoint.
@@ -51,10 +50,8 @@ def main(
         realtime: If True, export `RealtimePoseModel` (see module docstring)
             instead of the bare heatmap model.
         frame_size: With `realtime`, side length of the square uint8 input
-            frames (resized to `input_size` in-graph if different).
+            frames (resized to `INPUT_SIZE` in-graph if different).
         decode_window: With `realtime`, see `decode.decode_heatmaps`.
-        input_size: Model input side length the checkpoint was trained at
-            (see `train.py`).
         also_fp32: If True, also export fp32 TorchScript and ONNX, e.g. as a
             reference for a TensorRT engine's accuracy.
     """
@@ -64,7 +61,6 @@ def main(
             output_stem,
             frame_size,
             override=override,
-            input_size=input_size,
             decode_window=decode_window,
             also_fp32=also_fp32,
         )
@@ -73,7 +69,6 @@ def main(
             checkpoint_path,
             output_stem,
             override=override,
-            input_size=input_size,
             also_fp32=also_fp32,
         )
 

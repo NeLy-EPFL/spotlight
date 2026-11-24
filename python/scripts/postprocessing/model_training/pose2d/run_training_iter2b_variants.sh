@@ -16,9 +16,8 @@
 # Pass variant names as arguments to run only those (default: all).
 # Runs all variants in parallel, splitting CPU threads between them (written
 # for a GPU-less machine; on a GPU, run them one after another instead).
-# Each variant's best.fp32.pt (best.pt in the existing runs, trained with this
-# pipeline's poseforge2 copy) is saved every time val error improves, so killing
-# a run early still leaves a usable checkpoint. Run from the repo root.
+# Each variant's best.pt is saved every time val error improves, so killing a
+# run early still leaves a usable checkpoint. Run from the repo root.
 set -euo pipefail
 
 DATA_DIR="bulk_data/motion_prior/2dpose_model/labels/rounds/iter2b"

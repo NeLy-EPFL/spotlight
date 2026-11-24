@@ -90,16 +90,24 @@ def head_shape(state_dict: dict[str, torch.Tensor]) -> tuple[int, int]:
     return n_keypoints, head_channels
 
 
-def load_pose_model(checkpoint_path: Path, device: str = "cpu") -> RepVGGPoseModel:
-    """Loads a training-time `RepVGGPoseModel` state dict (e.g. `train.py`'s
-    `best.fp32.pt`) into a model of matching shape (see `head_shape`), in
-    eval mode on `device`. For the reparameterized fp16 runtime checkpoints,
-    see `behavior._load_pose2d_model`.
+def load_pose_model(
+    checkpoint_path: Path, device: str = "cpu", half: bool = False
+) -> RepVGGPoseModel:
+    """Loads a `RepVGGPoseModel` checkpoint in eval mode, sized to match it
+    (see `head_shape`).
+
+    Accepts both checkpoint formats: a training-time state dict (`train.py`'s
+    `best.pt`) and a RepVGG-reparameterized one (the `*.fp16.pt` runtime
+    format, see `export.export_checkpoint`), whose model is reparameterized
+    before loading to match. Weights are fp32 unless `half` is set.
     """
-    state_dict = torch.load(checkpoint_path, map_location=device)
+    state_dict = torch.load(checkpoint_path, map_location="cpu")
     n_keypoints, head_channels = head_shape(state_dict)
     model = RepVGGPoseModel(
         n_keypoints, pretrained_backbone=False, head_channels=head_channels
-    )
+    ).eval()
+    if any("reparam_conv" in key for key in state_dict):
+        model = import_timm().utils.reparameterize_model(model)
     model.load_state_dict(state_dict)
-    return model.to(device).eval()
+    model = model.to(device)
+    return model.half() if half else model.float()

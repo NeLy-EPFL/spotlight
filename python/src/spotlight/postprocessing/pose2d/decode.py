@@ -87,7 +87,7 @@ class RealtimePoseModel(nn.Module):
     - takes the grayscale frame directly, folding the stem conv's three
       (always identical) input channels into one, which is exact;
     - does the uint8-to-float conversion, scaling, and resizing to
-      `model_input_size` in-graph;
+      `INPUT_SIZE` in-graph;
     - decodes in-graph (`decode_heatmaps`), so the output is
       `(n, n_keypoints, 3)` instead of full heatmaps.
     """
@@ -97,7 +97,6 @@ class RealtimePoseModel(nn.Module):
         pose_model: RepVGGPoseModel,
         frame_size: int = INPUT_SIZE,
         decode_window: int = DEFAULT_DECODE_WINDOW,
-        model_input_size: int = INPUT_SIZE,
     ) -> None:
         """
         Args:
@@ -105,17 +104,15 @@ class RealtimePoseModel(nn.Module):
                 (RepVGG branch-fused) copy is used; `pose_model` itself is
                 left unchanged.
             frame_size: Side length of the square input frames; resized to
-                `model_input_size` in-graph if different. Output coordinates
+                `INPUT_SIZE` in-graph if different. Output coordinates
                 are in this frame's pixels.
             decode_window: See `decode_heatmaps`.
-            model_input_size: Input side length `pose_model` was trained at.
         """
         super().__init__()
         self.pose_model = import_timm().utils.reparameterize_model(pose_model.eval())
         _fold_stem_to_single_channel(self.pose_model)
         self.frame_size = frame_size
         self.decode_window = decode_window
-        self.model_input_size = model_input_size
 
     def forward(self, frames: torch.Tensor) -> torch.Tensor:
         """
@@ -128,10 +125,9 @@ class RealtimePoseModel(nn.Module):
         """
         dtype = self.pose_model.head.head.weight.dtype
         x = frames.to(dtype) / 255.0
-        size = self.model_input_size
-        if self.frame_size != size:
+        if self.frame_size != INPUT_SIZE:
             x = F.interpolate(
-                x, size=(size, size), mode="bilinear", align_corners=False
+                x, size=(INPUT_SIZE, INPUT_SIZE), mode="bilinear", align_corners=False
             )
         heatmaps = self.pose_model(x)
         points, scores = decode_heatmaps(heatmaps, self.decode_window)

@@ -78,7 +78,7 @@ python "$tools_dir/train.py" \
 
 echo "=== QA: full-trial inference on $QA_TRIAL_STEM at $(date) ==="
 python "$tools_dir/predict_unlabeled_frames.py" \
-    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
+    --checkpoint-path "$checkpoint_dir/best.pt" \
     --input-path "$repo_root/$QA_DATA_ROOT/${QA_TRIAL_STEM}_pose.h5" \
     --frame-cache-root "$repo_root/$FRAME_CACHE_ROOT" \
     --skeleton-json-path "$repo_root/$SKELETON_JSON" \
@@ -90,7 +90,7 @@ python "$tools_dir/predict_unlabeled_frames.py" \
 echo "=== QA: rendering summary video at $(date) ==="
 python "$tools_dir/visualize_predictions.py" \
     --input-path "$qa_output_dir/${QA_TRIAL_STEM}_qa_full.h5" \
-    --checkpoint-path "$checkpoint_dir/best.fp32.pt" \
+    --checkpoint-path "$checkpoint_dir/best.pt" \
     --frame-cache-root "$repo_root/$FRAME_CACHE_ROOT" \
     --skeleton-json-path "$repo_root/$SKELETON_JSON" \
     --output-path "$qa_output_dir/${QA_TRIAL_STEM}_qa_full_viz.mp4" \
