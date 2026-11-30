@@ -12,6 +12,7 @@ from spotlight_tools.postprocessing.muscle import warp_all_muscle_frames_to_beha
 from spotlight_tools.postprocessing.visualize import (
     generate_summary_video,
     generate_overlay_samples,
+    generate_calcium_fiducial_overlay_samples,
     visualize_stage_trajectory,
 )
 
@@ -45,8 +46,8 @@ class PostprocessingParams:
        correspondence. Note that depending on whether `align_fly` is True, the output
        muscle frames are either full-sized or aligned/cropped.
     4. Generate summary video (showing behavior frames, 2D pose, and optionally muscle
-       frames). If `with_muscle` is True, also generate muscle-upon-behavior overlays
-       for a subset of frames for visual inspection.
+       frames). If `with_muscle` is True, also generate muscle-upon-behavior and
+       calcium-fiducial overlays for a subset of frames for visual inspection.
     """
 
     crop_dim: int = 900
@@ -114,7 +115,7 @@ class PostprocessingParams:
     automatically based on muscle image statistics."""
     
     num_muscle_samples: int = 100
-    """Number of sample muscle-behavior pairs to generate overlays for."""
+    """Number of sample muscle frames to generate overlays for."""
     
     use_shm: bool = False
     """Whether to use shared memory (/dev/shm) for temporary files. Doing so will avoid
@@ -161,8 +162,8 @@ def postprocess_recording_data(
        correspondence. Note that depending on whether `align_fly` is True, the output
        muscle frames are either full-sized or aligned/cropped.
     4. Generate summary video (showing behavior frames, 2D pose, and optionally muscle
-       frames). If `with_muscle` is True, also generate muscle-upon-behavior overlays
-       for a subset of frames for visual inspection.
+       frames). If `with_muscle` is True, also generate muscle-upon-behavior and
+       calcium-fiducial overlays for a subset of frames for visual inspection.
     
     Args:
         recording_dir: Path to the recording directory created by the Spotlight
@@ -223,22 +224,32 @@ def postprocess_recording_data(
     behavior_frames_metadata_path = processed_dir / "behavior_frames_metadata.csv"
     stage_trajectory_viz_path = processed_dir / "stage_trajectory.png"
     processed_muscle_frames_dir = None
+    processed_fiducial_frames_dir = None
     muscle_frames_metadata_path = None
     overlay_samples_dir = None
+    fiducial_overlay_samples_dir = None
     if params.align_fly:
         processed_behavior_video_path = processed_dir / "aligned_behavior_video.mkv"
         alignment_metadata_path = processed_dir / "behavior_alignment_transforms.h5"
         summary_video_path = processed_dir / "aligned_summary_video.mp4"
         if params.with_muscle:
             processed_muscle_frames_dir = processed_dir / "aligned_muscle_images/"
+            processed_fiducial_frames_dir = processed_dir / "aligned_fiducial_images/"
             overlay_samples_dir = processed_dir / "aligned_2camera_overlay_samples/"
+            fiducial_overlay_samples_dir = (
+                processed_dir / "aligned_calcium_fiducial_overlay_samples/"
+            )
     else:
         processed_behavior_video_path = processed_dir / "fullsize_behavior_video.mkv"
         alignment_metadata_path = None
         summary_video_path = processed_dir / "fullsize_summary_video.mp4"
         if params.with_muscle:
             processed_muscle_frames_dir = processed_dir / "fullsize_muscle_images/"
+            processed_fiducial_frames_dir = processed_dir / "fullsize_fiducial_images/"
             overlay_samples_dir = processed_dir / "fullsize_2camera_overlay_samples/"
+            fiducial_overlay_samples_dir = (
+                processed_dir / "fullsize_calcium_fiducial_overlay_samples/"
+            )
     if params.with_muscle:
         muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
 
@@ -302,8 +313,10 @@ def postprocess_recording_data(
             processed_behavior_frame_metadata_path=behavior_frames_metadata_path,
             raw_muscle_images_dir=raw_muscle_images_dir,
             transformed_muscle_images_output_dir=processed_muscle_frames_dir,
+            transformed_fiducial_images_output_dir=processed_fiducial_frames_dir,
             muscle_metadata_output_path=muscle_frames_metadata_path,
             homography_path=homography_path,
+            muscle_camera_roi_path=metadata_dir / "muscle_camera_roi.yaml",
             align_fly=params.align_fly,
             behavior_alignment_metadata_path=alignment_metadata_path,
             processed_behavior_video_path=processed_behavior_video_path,
@@ -346,6 +359,16 @@ def postprocess_recording_data(
                 muscle_vrange=params.muscle_vrange,
                 num_samples=params.num_muscle_samples,
             )
+            # Fiducial frames are not warped if the homography lacks fiducial_to_calcium
+            if processed_fiducial_frames_dir.exists():
+                logger.info("Generating calcium-fiducial overlay samples...")
+                generate_calcium_fiducial_overlay_samples(
+                    muscle_images_dir=processed_muscle_frames_dir,
+                    fiducial_images_dir=processed_fiducial_frames_dir,
+                    muscle_metadata_path=muscle_frames_metadata_path,
+                    output_dir=fiducial_overlay_samples_dir,
+                    num_samples=params.num_muscle_samples,
+                )
 
 
 def main():

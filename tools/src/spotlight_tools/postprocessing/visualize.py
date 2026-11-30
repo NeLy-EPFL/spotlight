@@ -7,6 +7,9 @@ generate_summary_video
 generate_overlay_samples
     Save a set of PNG overlay images showing muscle warped onto behavior
     for random subsets of frames (useful for visual QC).
+generate_calcium_fiducial_overlay_samples
+    Save the same subset of frames as overlays of the warped calcium and
+    fiducial frames (QC of the fiducial-to-calcium homography).
 visualize_stage_trajectory
     Plot the XY stage path over the recording as a coloured line.
 draw_2dpose_on_single_frame
@@ -602,3 +605,41 @@ def generate_overlay_samples(
         cv2.imwrite(str(overlay_path), overlay)
 
     behavior_video_reader.release()
+
+
+def generate_calcium_fiducial_overlay_samples(
+    muscle_images_dir: Path,
+    fiducial_images_dir: Path,
+    muscle_metadata_path: Path,
+    output_dir: Path,
+    num_samples: int = 100,
+) -> None:
+    """Generate sample overlays of the warped calcium (green) and fiducial (magenta)
+    frames, for sanity-checking the fiducial-to-calcium homography. Both are contrast-
+    stretched per frame. Files are named by behavior frame ID, like the muscle-behavior
+    overlays from generate_overlay_samples."""
+
+    def normalize(image):
+        valid = image[image > 0]  # ignore the zero border left by warping
+        if valid.size == 0:
+            return np.zeros(image.shape, dtype=np.uint8)
+        vmin, vmax = np.percentile(valid, [2, 99.7])
+        normalized = (image.astype(np.float32) - vmin) / max(vmax - vmin, 1)
+        return (255 * np.clip(normalized, 0, 1)).astype(np.uint8)
+
+    muscle_metadata_df = pd.read_csv(muscle_metadata_path)
+    sample_interval = max(len(muscle_metadata_df) // num_samples, 1)
+    sample_muscle_frameids = np.arange(0, len(muscle_metadata_df), sample_interval)
+
+    print(f"Generating {len(sample_muscle_frameids)} calcium-fiducial overlay images...")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for muscle_frameid in sample_muscle_frameids:
+        metadata_entry = muscle_metadata_df.iloc[muscle_frameid]
+        assert metadata_entry["muscle_frame_id"] == muscle_frameid
+        behavior_frameid = int(metadata_entry["corresponding_behavior_frame_id"])
+        filename = f"muscle_frame_{muscle_frameid:09d}.tif"
+        calcium = normalize(read_muscle_image(muscle_images_dir / filename))
+        fiducial = normalize(read_muscle_image(fiducial_images_dir / filename))
+        overlay = np.dstack([fiducial, calcium, fiducial])  # BGR
+        overlay_path = output_dir / f"behavior_frame_{behavior_frameid:06d}.jpg"
+        cv2.imwrite(str(overlay_path), overlay)
