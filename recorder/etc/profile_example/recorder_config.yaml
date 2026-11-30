@@ -4,6 +4,10 @@ behavior_camera:
   roi_width: 1984
   roi_height: 1500
   frame_grabber_trigger_line: "TTLIO12"
+  # Rotate each frame by 180 degrees (in software, when it's read from the frame
+  # grabber), to compensate for how the camera is mounted
+  rotate_180: true
+  analog_base_gain_db: 6  # sensor analog base gain: 0, 6, or 12
   streaming_frame_rate: 25
   num_image_saving_threads: 8
   default_recording_fps: 396

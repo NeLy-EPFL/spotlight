@@ -5,9 +5,19 @@ BehaviorCamera::BehaviorCamera(
     unsigned int image_height,
     unsigned int x_offset,
     unsigned int y_offset,
-    const std::string &io_line)
+    const std::string &io_line,
+    bool rotate_180,
+    int analog_base_gain_db)
     : image_width_(image_width), image_height_(image_height),
-      x_offset_(x_offset), y_offset_(y_offset), io_line_(io_line) {
+      x_offset_(x_offset), y_offset_(y_offset), io_line_(io_line),
+      rotate_180_(rotate_180), analog_base_gain_db_(analog_base_gain_db) {
+    if (analog_base_gain_db != 0 && analog_base_gain_db != 6 &&
+        analog_base_gain_db != 12) {
+        spdlog::critical(
+            "analog_base_gain_db must be 0, 6, or 12, got {}",
+            analog_base_gain_db);
+        throw std::runtime_error("Invalid analog_base_gain_db");
+    }
     spdlog::info("Running GenTL eGrabber discovery...");
     Euresys::EGrabberDiscovery egrabber_discovery(gen_tl_);
     egrabber_discovery.discover();
@@ -38,6 +48,7 @@ void BehaviorCamera::configure() {
     using Euresys::DeviceModule;
     using Euresys::InterfaceModule;
     using Euresys::RemoteModule;
+    using Euresys::StreamModule;
 
     // =======================================================================
     // Base grabber/camera setup, ported one-to-one from etc/euresys_config.js.
@@ -99,6 +110,18 @@ void BehaviorCamera::configure() {
     frame_grabber_ptr_->setString<InterfaceModule>(
         "LineSourceDivisionFactor", "4");
     frame_grabber_ptr_->setString<RemoteModule>("Gain", "2");
+
+    // Analog (sensor) base gain; an enum on the JAI camera. Locked while the
+    // camera acquires, hence set after the AcquisitionStop above.
+    set_string_and_check<RemoteModule>("AnalogBaseGainSelector", "All");
+    set_string_and_check<RemoteModule>(
+        "AnalogBaseGain",
+        fmt::format("AnalogBaseGain{}dB", analog_base_gain_db_));
+
+    // No vertical flip in the grabber (it keeps this setting between runs).
+    // The 180-degree rotation is done in software in wait_for_one_frame(), as
+    // neither this grabber firmware nor the camera implements ReverseX.
+    set_integer_and_check<StreamModule>("ReverseY", 0);
 
     // =======================================================================
     // Sensor ROI from the recorder config (supersedes the script's hard-coded
@@ -190,12 +213,17 @@ FrameData BehaviorCamera::wait_for_one_frame() {
     FrameData frame_data;
     frame_data.acquisition_time = acquisition_time;
     frame_data.received_time = received_time;
-    // Clone: data_ptr points into the grabber buffer owned by `buffer` (a
+    // Copy: data_ptr points into the grabber buffer owned by `buffer` (a
     // ScopedBuffer), which is requeued to the grabber when this function
     // returns. Without a copy the returned image would alias a buffer the
-    // grabber may refill at any time.
-    frame_data.image =
-        cv::Mat(image_height_, image_width_, CV_8UC1, data_ptr).clone();
+    // grabber may refill at any time. Flipping both axes (rotating by 180
+    // degrees) copies too.
+    cv::Mat grabber_image(image_height_, image_width_, CV_8UC1, data_ptr);
+    if (rotate_180_) {
+        cv::flip(grabber_image, frame_data.image, -1);
+    } else {
+        frame_data.image = grabber_image.clone();
+    }
     return frame_data;
 }
 

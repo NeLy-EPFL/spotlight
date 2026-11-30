@@ -21,7 +21,9 @@ class BehaviorCamera {
         unsigned int image_height,
         unsigned int x_offset,
         unsigned int y_offset,
-        const std::string &io_line);
+        const std::string &io_line,
+        bool rotate_180,
+        int analog_base_gain_db);
     ~BehaviorCamera();
     void start(size_t buffer_size = 40);
     void stop();
@@ -37,6 +39,8 @@ class BehaviorCamera {
     int x_offset_;
     int y_offset_;
     std::string io_line_;
+    bool rotate_180_; // rotate each frame by 180 degrees (camera mounting)
+    int analog_base_gain_db_; // 0, 6, or 12
     std::atomic<bool> camera_ready_flag_{false};
 
     // Apply the full GenICam configuration to the grabber and camera: the ROI
