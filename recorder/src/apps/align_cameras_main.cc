@@ -10,11 +10,6 @@ constexpr int display_update_interval_ms = 40;
 // instructions (px)
 constexpr int panel_spacing = 20;
 constexpr int title_spacing = 2;
-// Intensity range of the muscle histograms and their range sliders: the
-// cameras' full 16-bit range
-constexpr int muscle_histogram_min = 0;
-constexpr int muscle_histogram_max = 65535;
-
 using pco_shared_memory::MuscleCameraRole;
 
 // The two muscle cameras, in the order they are shown (left to right)
@@ -285,9 +280,14 @@ AlignCamerasWindow::AlignCamerasWindow(
         muscle_labels_[i]->on_click = [i](int x, int y) {
             select_roi_center(i, x, y);
         };
+        // Same histogram range as in run-spotlight
+        std::string role_name =
+            pco_shared_memory::role_to_string(muscle_camera_roles[i]);
         histogram_widgets_[i] = new MuscleHistogramWidget(
-            muscle_histogram_min,
-            muscle_histogram_max,
+            recorder_config.get_parameter<int>(
+                "muscle_camera", "histogram_display_min_" + role_name),
+            recorder_config.get_parameter<int>(
+                "muscle_camera", "histogram_display_max_" + role_name),
             muscle_display_vmin,
             muscle_display_vmax);
         histogram_widgets_[i]->setFixedWidth(muscle_image_display_width);
