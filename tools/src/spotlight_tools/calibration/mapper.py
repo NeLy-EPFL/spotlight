@@ -513,7 +513,10 @@ class HomographyMapper:
     Maps between behavior and muscle camera coordinates using homography transformation.
 
     This class provides methods to convert pixel coordinates between the two cameras
-    using the homography matrix computed from ChArUco board calibration.
+    using the homography matrix computed from ChArUco board calibration. "Muscle"
+    is the calcium camera. If the calibration includes the fiducial camera, its
+    homographies to and from the calcium camera are available as
+    ``H_fiducial2calcium`` and ``H_calcium2fiducial`` (None otherwise).
 
     Args:
         homography_parameters (dict | str | Path): Homography parameters
@@ -538,6 +541,17 @@ class HomographyMapper:
         self.H_muscle2beh = np.array(
             homography_parameters["muscle_to_behavior"]["matrix"]
         )
+
+        # Fiducial camera homographies (absent in calibrations that predate it)
+        self.H_fiducial2calcium = None
+        self.H_calcium2fiducial = None
+        if "fiducial_to_calcium" in homography_parameters:
+            self.H_fiducial2calcium = np.array(
+                homography_parameters["fiducial_to_calcium"]["matrix"]
+            )
+            self.H_calcium2fiducial = np.array(
+                homography_parameters["calcium_to_fiducial"]["matrix"]
+            )
 
         # Store metadata
         self.metadata = homography_parameters.get("metadata", {})
