@@ -7,10 +7,12 @@ BehaviorCamera::BehaviorCamera(
     unsigned int y_offset,
     const std::string &io_line,
     bool rotate_180,
-    int analog_base_gain_db)
+    int analog_base_gain_db,
+    double digital_gain)
     : image_width_(image_width), image_height_(image_height),
       x_offset_(x_offset), y_offset_(y_offset), io_line_(io_line),
-      rotate_180_(rotate_180), analog_base_gain_db_(analog_base_gain_db) {
+      rotate_180_(rotate_180), analog_base_gain_db_(analog_base_gain_db),
+      digital_gain_(digital_gain) {
     if (analog_base_gain_db != 0 && analog_base_gain_db != 6 &&
         analog_base_gain_db != 12) {
         spdlog::critical(
@@ -106,13 +108,17 @@ void BehaviorCamera::configure() {
     set_string_and_check<InterfaceModule>("LineMode", "Output");
     // Numeric features: set without the strict string read-back check, since
     // they read back in a different textual form (e.g. "2" -> "2.000000").
-    spdlog::info("Setting LineSourceDivisionFactor to 4 and Gain to 2");
+    spdlog::info(
+        "Setting LineSourceDivisionFactor to 4 and Gain to {}", digital_gain_);
     frame_grabber_ptr_->setString<InterfaceModule>(
         "LineSourceDivisionFactor", "4");
-    frame_grabber_ptr_->setString<RemoteModule>("Gain", "2");
+    frame_grabber_ptr_->setString<RemoteModule>(
+        "Gain", fmt::format("{}", digital_gain_));
 
     // Analog (sensor) base gain; an enum on the JAI camera. Locked while the
-    // camera acquires, hence set after the AcquisitionStop above.
+    // camera acquires, hence set after the AcquisitionStop above. It amplifies
+    // the signal before digitization, whereas Gain above scales the digitized
+    // values (skipping gray levels): prefer raising this one.
     set_string_and_check<RemoteModule>("AnalogBaseGainSelector", "All");
     set_string_and_check<RemoteModule>(
         "AnalogBaseGain",
@@ -271,4 +277,27 @@ std::tuple<int, int> get_centered_offsets(
     int y_offset = round_to_nearest_valid_behavior_cam_dimension(
         (full_frame_height - image_height) / 2);
     return std::make_tuple(x_offset, y_offset);
+}
+
+namespace {
+// Gain of profiles from before behavior_camera.digital_gain existed, when it
+// was hard-coded.
+constexpr double legacy_behavior_camera_digital_gain = 2.0;
+
+double get_legacy_behavior_camera_digital_gain() {
+    spdlog::warn(
+        "behavior_camera.digital_gain is not set in the recorder config; using "
+        "{}, the value used before it was configurable. Add it to the config "
+        "to silence this warning.",
+        legacy_behavior_camera_digital_gain);
+    return legacy_behavior_camera_digital_gain;
+}
+} // namespace
+
+double get_behavior_camera_digital_gain(const RecorderConfig &recorder_config) {
+    if (!recorder_config.has_parameter("behavior_camera", "digital_gain")) {
+        return get_legacy_behavior_camera_digital_gain();
+    }
+    return recorder_config.get_parameter<double>(
+        "behavior_camera", "digital_gain");
 }

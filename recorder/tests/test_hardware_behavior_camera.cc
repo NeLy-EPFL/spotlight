@@ -42,7 +42,8 @@ TEST(BehaviorCameraHardwareTest, InitConfigureDestroyBehaviorCamera) {
         y_offset,
         io_line,
         config.get_parameter<bool>("behavior_camera", "rotate_180"),
-        config.get_parameter<int>("behavior_camera", "analog_base_gain_db"));
+        config.get_parameter<int>("behavior_camera", "analog_base_gain_db"),
+        get_behavior_camera_digital_gain(config));
     EXPECT_TRUE(camera.is_ready());
 
     // start() arms the grabber for frame acquisition.

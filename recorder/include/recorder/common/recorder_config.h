@@ -21,6 +21,9 @@ class RecorderConfig {
     template <typename T>
     T get_parameter(
         const std::string &section, const std::string &parameter) const;
+    // Whether the config sets `parameter` in `section`
+    bool has_parameter(
+        const std::string &section, const std::string &parameter) const;
 
     void save_to_file(const std::string &yaml_path) const;
 
