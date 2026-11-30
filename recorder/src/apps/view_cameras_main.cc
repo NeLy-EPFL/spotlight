@@ -18,20 +18,14 @@
  */
 #include "recorder/apps/view_cameras.h"
 
-#include <thread>
-
 #include <QApplication>
 #include <QLabel>
 #include <QVBoxLayout>
 #include <spdlog/spdlog.h>
 
-#include "recorder/common/behavior_recording.h"
+#include "recorder/common/camera_session.h"
 #include "recorder/common/cli.h"
-#include "recorder/common/muscle_recording.h"
 #include "recorder/common/recorder_config.h"
-#include "recorder/peripherals/arduino_communication.h"
-#include "recorder/peripherals/behavior_camera.h"
-#include "recorder/peripherals/muscle_camera.h"
 
 namespace {
 // Interval between display updates
@@ -102,57 +96,18 @@ void view_cameras(const std::filesystem::path &profile_dir) {
     MuscleCameraROIs muscle_rois =
         get_muscle_camera_rois(profile_dir / "muscle_camera_roi.yaml");
 
-    // Set up shared recording states
-    std::shared_ptr<ProgramState> program_state =
-        std::make_shared<ProgramState>();
-    std::shared_ptr<ProgrammedStop> programmed_recording_stop =
-        std::make_shared<ProgrammedStop>();
-    std::shared_ptr<BehaviorRecordingState> behavior_recording_state =
-        std::make_shared<BehaviorRecordingState>();
-    std::shared_ptr<MuscleRecordingState> muscle_recording_state =
-        std::make_shared<MuscleRecordingState>();
-
-    // Start the camera acquisition threads
-    behavior_recording_state->latest_frame_holder =
-        std::make_shared<LatestFrame>();
-    std::thread behavior_image_acquirer_thread(
-        behavior_image_acquirer,
-        recorder_config,
-        behavior_recording_state,
-        program_state,
-        programmed_recording_stop);
-    spdlog::info("Behavior camera acquisition thread started");
-    std::thread muscle_image_acquirer_thread(
-        muscle_image_acquirer,
-        muscle_rois,
+    // Same triggering as run-spotlight's live preview with muscle imaging
+    // enabled (see Recorder::build_streaming_params)
+    CameraSession camera_session(
         recorder_config,
         profile_dir,
-        spdlog::get_level(),
-        muscle_recording_state,
-        program_state,
-        programmed_recording_stop);
-    spdlog::info("Muscle camera acquisition thread started");
-
-    size_t retry_count = 0;
-    while (!muscle_recording_state->muscle_camera.load()) {
-        spdlog::debug("Waiting for muscle camera to be ready");
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        retry_count++;
-        if (retry_count % 10 == 0) {
-            spdlog::warn("Muscle camera is not initialized.");
-        }
-    }
-
-    // Same STREAM as run-spotlight's live preview with muscle imaging enabled
-    // (see Recorder::build_streaming_params)
-    std::unique_ptr<ArduinoCommunication> arduino_communication =
-        initialize_triggering_with_default_params(
-            recorder_config,
-            muscle_recording_state->muscle_camera.load()
-                ->get_num_lines_scanned(),
-            recorder_config.get_parameter<int>(
-                "muscle_camera", "streaming_sync_ratio"),
-            /*muscle_imaging_on=*/true);
+        muscle_rois,
+        recorder_config.get_parameter<int>(
+            "muscle_camera", "streaming_sync_ratio"));
+    const std::shared_ptr<BehaviorRecordingState> &behavior_recording_state =
+        camera_session.behavior_recording_state();
+    const std::shared_ptr<MuscleRecordingState> &muscle_recording_state =
+        camera_session.muscle_recording_state();
 
     // One window per camera. The muscle cameras start with the display ranges
     // of run-spotlight.
@@ -195,30 +150,6 @@ void view_cameras(const std::filesystem::path &profile_dir) {
     fiducial_window->show();
     behavior_window->show();
     QApplication::exec();
-
-    // Stop the cameras
-    spdlog::info("Stopping camera acquisition threads");
-    program_state->to_quit.store(true);
-    // Give some time for acquisition threads to break out of loop
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    if (std::shared_ptr<BehaviorCamera> behavior_camera =
-            behavior_recording_state->behavior_camera.load()) {
-        spdlog::info("Stopping acquisition on behavior camera");
-        behavior_camera->stop();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-        behavior_recording_state->behavior_camera.store(nullptr);
-    }
-    muscle_recording_state->muscle_camera.store(nullptr);
-    behavior_image_acquirer_thread.join();
-    muscle_image_acquirer_thread.join();
-    spdlog::info("Camera acquisition threads stopped");
-
-    // Stop triggering. The protocol has no "stop triggering" command, so
-    // switch the blue excitation light off, then close the link.
-    spdlog::info("Switching off excitation and closing Arduino link");
-    arduino_communication->stop_excitation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    arduino_communication->stop_communication();
 }
 
 int main(int argc, char **argv) {

@@ -190,52 +190,52 @@ target_link_libraries(run-spotlight-headless spdlog::spdlog $<$<BOOL:${MINGW}>:w
 target_link_libraries(run-spotlight-headless yaml-cpp)
 target_link_libraries(run-spotlight-headless comm_protocol)
 
-# --- align-cameras -----------------------------------------------------------
-# Camera and excitation-beam alignment tool.
-add_executable(align-cameras
-    src/apps/align_cameras_main.cc
-    src/common/gui_widgets.cc
+# --- Camera programs ---------------------------------------------------------
+# Programs that stream the three cameras outside run-spotlight through
+# CameraSession (see camera_session.h). add_camera_program(name sources...)
+# builds one from its own sources plus the shared ones.
+set(CAMERA_SESSION_SOURCES
     src/apps/shared_memory_utils.cc
-    src/peripherals/behavior_camera.cc
-    src/peripherals/muscle_camera.cc
-    src/peripherals/arduino_communication.cc
     src/common/behavior_recording.cc
+    src/common/camera_session.cc
+    src/common/cli.cc
+    src/common/loop_monitors.cc
     src/common/muscle_recording.cc
     src/common/recorder_config.cc
-    src/common/loop_monitors.cc
     src/common/utils.cc
-    src/common/cli.cc)
-target_include_directories(align-cameras PRIVATE ${RECORDER_INCLUDE_DIR})
-target_link_libraries(align-cameras PRIVATE pthread rt dl)
-target_link_libraries(align-cameras PRIVATE Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(align-cameras PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
-target_link_libraries(align-cameras PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
-target_link_libraries(align-cameras PRIVATE yaml-cpp)
-target_link_libraries(align-cameras PRIVATE comm_protocol)
+    src/peripherals/arduino_communication.cc
+    src/peripherals/behavior_camera.cc
+    src/peripherals/muscle_camera.cc)
+
+function(add_camera_program name)
+    add_executable(${name} ${ARGN} ${CAMERA_SESSION_SOURCES})
+    target_include_directories(${name} PRIVATE ${RECORDER_INCLUDE_DIR})
+    target_link_libraries(${name} PRIVATE
+        pthread rt dl
+        Qt6::Widgets Qt6::SerialPort
+        ${OpenCV_LIBS} TIFF::TIFF
+        spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>
+        yaml-cpp
+        comm_protocol)
+endfunction()
+
+# Camera and excitation-beam alignment tool.
+add_camera_program(align-cameras
+    src/apps/align_cameras_main.cc
+    src/common/gui_widgets.cc)
 set_target_properties(align-cameras PROPERTIES AUTOMOC ON)
 
-# --- view-cameras ------------------------------------------------------------
 # Live view of the three cameras, each in its own window.
-add_executable(view-cameras
+add_camera_program(view-cameras
     src/apps/view_cameras_main.cc
-    src/common/gui_widgets.cc
-    src/apps/shared_memory_utils.cc
-    src/peripherals/behavior_camera.cc
-    src/peripherals/muscle_camera.cc
-    src/peripherals/arduino_communication.cc
-    src/common/behavior_recording.cc
-    src/common/muscle_recording.cc
-    src/common/recorder_config.cc
-    src/common/loop_monitors.cc
-    src/common/utils.cc
-    src/common/cli.cc)
-target_include_directories(view-cameras PRIVATE ${RECORDER_INCLUDE_DIR})
-target_link_libraries(view-cameras PRIVATE pthread rt dl)
-target_link_libraries(view-cameras PRIVATE Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(view-cameras PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
-target_link_libraries(view-cameras PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
-target_link_libraries(view-cameras PRIVATE yaml-cpp)
-target_link_libraries(view-cameras PRIVATE comm_protocol)
+    src/common/gui_widgets.cc)
+
+# Grid scan that captures behavior, calcium, and fiducial images for
+# homography fitting.
+add_camera_program(run-charuco-homography-scan
+    src/apps/run_charuco_homography_scan_main.cc
+    src/peripherals/motion_control.cc)
+target_link_libraries(run-charuco-homography-scan PRIVATE ${ZABER_MOTION_LIB})
 
 # --- reset-stages ------------------------------------------------------------
 # Homes both motion stages, then moves them to the middle of their range.
@@ -274,30 +274,6 @@ target_link_libraries(run-arena-registration-scan spdlog::spdlog $<$<BOOL:${MING
 target_link_libraries(run-arena-registration-scan yaml-cpp)
 target_link_libraries(run-arena-registration-scan ${DMTX_LIB})
 target_link_libraries(run-arena-registration-scan comm_protocol)
-
-# --- run-charuco-homography-scan ---------------------------------------------
-# Grid scan that captures paired behavior+muscle images for homography fitting.
-add_executable(run-charuco-homography-scan
-    src/apps/run_charuco_homography_scan_main.cc
-    src/apps/shared_memory_utils.cc
-    src/peripherals/behavior_camera.cc
-    src/peripherals/muscle_camera.cc
-    src/peripherals/motion_control.cc
-    src/peripherals/arduino_communication.cc
-    src/common/cli.cc
-    src/common/recorder_config.cc
-    src/common/behavior_recording.cc
-    src/common/muscle_recording.cc
-    src/common/loop_monitors.cc
-    src/common/utils.cc)
-target_include_directories(run-charuco-homography-scan PRIVATE ${RECORDER_INCLUDE_DIR})
-target_link_libraries(run-charuco-homography-scan PRIVATE pthread rt dl)
-target_link_libraries(run-charuco-homography-scan PRIVATE Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(run-charuco-homography-scan PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
-target_link_libraries(run-charuco-homography-scan PRIVATE ${ZABER_MOTION_LIB})
-target_link_libraries(run-charuco-homography-scan PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
-target_link_libraries(run-charuco-homography-scan PRIVATE yaml-cpp)
-target_link_libraries(run-charuco-homography-scan PRIVATE comm_protocol)
 
 # --- Unit tests --------------------------------------------------------------
 # Two test executables (see tests/CMakeLists.txt):

@@ -1,5 +1,7 @@
 #include "recorder/apps/align_cameras.h"
 
+#include "recorder/common/camera_session.h"
+
 #define BEHAVIOR_DISPLAY_DOWNSAMPLE_FACTOR 3
 #define MUSCLE_DISPLAY_DOWNSAMPLE_FACTOR 4
 
@@ -42,7 +44,6 @@ int muscle_image_roi_height;
 std::array<cv::Point, 2> selected_centers_display = {
     cv::Point(-1, -1), cv::Point(-1, -1)};
 std::filesystem::path profile_dir;
-std::unique_ptr<ArduinoCommunication> arduino_communication = nullptr;
 
 std::filesystem::path get_roi_file_path() {
     return profile_dir / "muscle_camera_roi.yaml";
@@ -395,93 +396,25 @@ void align_camera(const std::filesystem::path &profile_dir) {
     muscle_image_roi_height =
         recorder_config.get_parameter<int>("muscle_camera", "roi_height");
 
-    // Set up shared recording states
-    std::shared_ptr<ProgramState> program_state =
-        std::make_shared<ProgramState>();
-    std::shared_ptr<ProgrammedStop> programmed_recording_stop =
-        std::make_shared<ProgrammedStop>();
-    std::shared_ptr<BehaviorRecordingState> behavior_recording_state =
-        std::make_shared<BehaviorRecordingState>();
-    std::shared_ptr<MuscleRecordingState> muscle_recording_state =
-        std::make_shared<MuscleRecordingState>();
-
-    // Set up cameras acquisition threads
-    spdlog::info("Starting behavior camera acquisition thread");
-    behavior_recording_state->latest_frame_holder =
-        std::make_shared<LatestFrame>();
-    std::thread behavior_image_acquirer_thread(
-        behavior_image_acquirer,
-        recorder_config,
-        behavior_recording_state,
-        program_state,
-        programmed_recording_stop);
-    spdlog::info("Behavior camera acquisition thread started");
-
-    spdlog::info("Setting up muscle camera acquisition thread");
-    // Image the full sensor of both cameras
+    // Image the full sensor of both muscle cameras
     MuscleCameraROI full_frame_roi(
         /*x0=*/1,
         /*x1=*/full_muscle_image_width,
         /*y0=*/1,
         /*y1=*/full_muscle_image_height);
-    std::thread muscle_image_acquirer_thread(
-        muscle_image_acquirer,
-        MuscleCameraROIs{full_frame_roi, full_frame_roi},
+    CameraSession camera_session(
         recorder_config,
         profile_dir,
-        spdlog::get_level(),
-        muscle_recording_state,
-        program_state,
-        programmed_recording_stop);
-    spdlog::info("Muscle camera acquisition thread started");
-
-    // Start Arduino triggering interface set default triggering parameters
-    size_t retry_count = 0;
-    while (!muscle_recording_state->muscle_camera.load()) {
-        spdlog::debug("Waiting for muscle camera to be ready");
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        retry_count++;
-        if (retry_count % 10 == 0) {
-            spdlog::warn("Muscle camera is not initialized.");
-        }
-    }
-    int muscle_num_lines_scanned =
-        muscle_recording_state->muscle_camera.load()->get_num_lines_scanned();
-    arduino_communication = initialize_triggering_with_default_params(
-        recorder_config,
-        muscle_num_lines_scanned,
-        /*sync_ratio=*/1,
-        /*muscle_imaging_on=*/true);
+        MuscleCameraROIs{full_frame_roi, full_frame_roi},
+        /*sync_ratio=*/1);
 
     // Show the images until the user saves the ROIs or quits
     AlignCamerasWindow window(
-        recorder_config, behavior_recording_state, muscle_recording_state);
+        recorder_config,
+        camera_session.behavior_recording_state(),
+        camera_session.muscle_recording_state());
     window.show();
     QApplication::exec();
-
-    // Stop the cameras
-    spdlog::info("Stopping behavior camera acquisition thread");
-    program_state->to_quit.store(true);
-    // Give some time for acquisition threads to break out of loop
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    if (std::shared_ptr<BehaviorCamera> behavior_camera =
-            behavior_recording_state->behavior_camera.load()) {
-        spdlog::info("Stopping acquisition on behavior camera");
-        behavior_camera->stop();
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-        behavior_recording_state->behavior_camera.store(nullptr);
-    }
-    muscle_recording_state->muscle_camera.store(nullptr);
-    behavior_image_acquirer_thread.join();
-    muscle_image_acquirer_thread.join();
-    spdlog::info("Behavior camera acquisition thread stopped");
-
-    // Stop triggering. The new protocol has no "stop triggering" command, so
-    // switch the blue excitation light off, then close the link.
-    spdlog::info("Switching off excitation and closing Arduino link");
-    arduino_communication->stop_excitation();
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    arduino_communication->stop_communication();
 }
 
 int main(int argc, char **argv) {
@@ -493,7 +426,12 @@ int main(int argc, char **argv) {
     // Load recorder configuration
     profile_dir = std::filesystem::path(expand_path(options.profile_dir));
 
-    align_camera(profile_dir);
+    try {
+        align_camera(profile_dir);
+    } catch (const std::exception &e) {
+        spdlog::critical("Fatal error: {}", e.what());
+        return 1;
+    }
     spdlog::info("Calibration procedure complete");
 
     return 0;
