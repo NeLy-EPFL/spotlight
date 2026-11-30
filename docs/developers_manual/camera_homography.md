@@ -72,6 +72,8 @@ both cameras of a pair, pooled over all positions, are fitted with RANSAC
 (`cv2.findHomography`). Scans that predate the fiducial camera are still accepted;
 the fiducial homography is then skipped.
 
+A camera may see the board mirrored (e.g. through an extra mirror in its light path). Mirrored ArUco markers mostly fail to decode, and the few that do get wrong IDs. The fit therefore detects corners in both the saved and the horizontally flipped median image, keeps the orientation with more corners, and maps all detections back to the saved images' coordinates. The homographies thus always refer to the images as saved by the scan (and by the recorder). Since mirroring comes from the optics, a camera must be mirrored at all positions or at none; otherwise the fit stops with an error.
+
 Outputs in `<profile>/calibration/model/homography_consensus/`:
 
 - `homography_result.yaml`: the matrices with per-pair fit statistics, and metadata
