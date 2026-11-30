@@ -43,6 +43,14 @@ reset-camera muscle     # disable + re-enable both PCO cameras' USB links
 Note, however, that **this does not replace hardware power cycling**.
 
 
+## `reset-stages` — home and center the motion stages
+
+`reset-stages` homes both motion stages, waits for homing to finish, then moves them to the middle of their range at 30 mm/s.
+
+```bash
+reset-stages   # alias set up by init-spotlight.sh; otherwise: reset-stages -p PROFILE_DIR
+```
+
 ## Total behavior frames no longer needs to be a multiple of 3
 
 The total number of behavior frames in the recording no longer needs to be a multiple of 3. In case where the remainder is 1 or 2, the the last two or one channel of the pseudo-RGB behavior image is black, and the associated metadata CSV file contains only information for the frames that exist. Note that the more reliable way to detect whether the last pseudo-RGB image contains empty channels is to check the number of lines in the metadata file, as the empty channels will not be completely dark due to JPEG compression.

@@ -237,6 +237,21 @@ target_link_libraries(view-cameras PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2
 target_link_libraries(view-cameras PRIVATE yaml-cpp)
 target_link_libraries(view-cameras PRIVATE comm_protocol)
 
+# --- reset-stages ------------------------------------------------------------
+# Homes both motion stages, then moves them to the middle of their range.
+add_executable(reset-stages
+    src/apps/reset_stages_main.cc
+    src/peripherals/motion_control.cc
+    src/common/cli.cc
+    src/common/recorder_config.cc
+    src/common/utils.cc)
+target_include_directories(reset-stages PRIVATE ${RECORDER_INCLUDE_DIR})
+target_link_libraries(reset-stages PRIVATE Qt6::SerialPort)
+target_link_libraries(reset-stages PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(reset-stages PRIVATE ${ZABER_MOTION_LIB})
+target_link_libraries(reset-stages PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
+target_link_libraries(reset-stages PRIVATE yaml-cpp)
+
 # --- run-arena-registration-scan ---------------------------------------------
 # Automated mapping-board scan over the translation-stage positions.
 find_library(DMTX_LIB NAMES dmtx REQUIRED)
@@ -319,6 +334,7 @@ install(
         run-spotlight-headless
         align-cameras
         view-cameras
+        reset-stages
         run-arena-registration-scan
         run-charuco-homography-scan
     RUNTIME DESTINATION
