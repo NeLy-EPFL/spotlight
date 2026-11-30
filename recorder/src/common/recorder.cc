@@ -574,14 +574,16 @@ void Recorder::write_muscle_camera_rois() {
 }
 
 void Recorder::copy_homography_parameters_if_present() {
-    std::filesystem::path src =
-        profile_dir_ /
-        "calibration/model/homography_consensus/homography_result.yaml";
+    std::filesystem::path src = homography_file_path();
     if (!std::filesystem::exists(src)) {
-        spdlog::warn(
-            "No homography calibration found at '{}'. Muscle-to-behavior "
-            "alignment will not be available for this recording unless "
-            "homography_parameters.yaml is provided manually.",
+        // Only an error when imaging muscle: the recording then needs the
+        // homography to align muscle frames with behavior frames.
+        spdlog::log(
+            muscle_imaging_enabled_ ? spdlog::level::err : spdlog::level::warn,
+            "No homography calibration found at '{}'. Muscle frames of this "
+            "recording can only be aligned to behavior frames by passing a "
+            "calibration to postprocess-recording with --homography-path. "
+            "Run run-charuco-homography-scan and fit-homography.",
             src.string());
         return;
     }

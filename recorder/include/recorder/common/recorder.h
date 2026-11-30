@@ -101,6 +101,12 @@ class Recorder {
     // --- Accessors for front ends (previews, stage widget, save directory) ---
     const RecorderConfig &recorder_config() const { return recorder_config_; }
     const std::filesystem::path &profile_dir() const { return profile_dir_; }
+    // Homography calibration (fit-homography output) snapshotted into each
+    // recording's metadata
+    std::filesystem::path homography_file_path() const {
+        return profile_dir_ /
+               "calibration/model/homography_consensus/homography_result.yaml";
+    }
     const std::shared_ptr<SaveDirectory> &save_directory() const {
         return save_directory_;
     }

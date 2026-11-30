@@ -642,6 +642,28 @@ void MainGUIWindow::start_recording() {
         return;
     }
 
+    // Without the homography calibration, the muscle frames of the recording
+    // cannot be aligned to the behavior frames in post-processing.
+    if (recorder_.is_muscle_imaging_enabled() &&
+        !std::filesystem::exists(recorder_.homography_file_path())) {
+        QMessageBox::StandardButton answer = QMessageBox::warning(
+            this,
+            "No homography calibration",
+            QString(
+                "No homography calibration found at:\n%1\n\n"
+                "Muscle frames can then only be aligned to behavior frames by "
+                "passing a calibration to postprocess-recording later. Run "
+                "run-charuco-homography-scan and fit-homography to create "
+                "one.\n\nRecord anyway?")
+                .arg(QString::fromStdString(
+                    recorder_.homography_file_path().string())),
+            QMessageBox::Ok | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (answer != QMessageBox::Ok) {
+            return;
+        }
+    }
+
     // Warn if the save directory already exists and is non-empty, letting the
     // user overwrite it, auto-increment to a free directory, or cancel.
     if (!confirm_or_resolve_save_directory()) {
