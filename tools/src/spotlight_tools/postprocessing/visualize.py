@@ -594,11 +594,7 @@ def generate_overlay_samples(
         assert behavior_image.shape == muscle_image.shape
         overlay = np.zeros((*behavior_image.shape, 3), dtype=np.uint8)
         overlay[:, :, 2] = behavior_image  # red (opencv uses BGR order)
-        muscle_image_normalized = (
-            muscle_image.astype(np.float32) - muscle_vrange[0]
-        ) / (muscle_vrange[1] - muscle_vrange[0])
-        muscle_image_normalized = np.clip(muscle_image_normalized, 0, 1)
-        overlay[:, :, 1] = (255 * muscle_image_normalized).astype(np.uint8)  # green
+        overlay[:, :, 1] = _to_uint8(muscle_image, muscle_vrange)  # green
 
         # Save overlay image
         overlay_path = output_dir / f"behavior_frame_{behavior_frameid:06d}.jpg"
@@ -613,33 +609,55 @@ def generate_calcium_fiducial_overlay_samples(
     muscle_metadata_path: Path,
     output_dir: Path,
     num_samples: int = 100,
+    vrange_quantiles: tuple[float, float] = (2.0, 99.7),
 ) -> None:
     """Generate sample overlays of the warped calcium (green) and fiducial (magenta)
-    frames, for sanity-checking the fiducial-to-calcium homography. Both are contrast-
-    stretched per frame. Files are named by behavior frame ID, like the muscle-behavior
-    overlays from generate_overlay_samples."""
+    frames, for sanity-checking the fiducial-to-calcium homography. Files are named
+    by behavior frame ID, like the muscle-behavior overlays from
+    generate_overlay_samples.
 
-    def normalize(image):
-        valid = image[image > 0]  # ignore the zero border left by warping
-        if valid.size == 0:
-            return np.zeros(image.shape, dtype=np.uint8)
-        vmin, vmax = np.percentile(valid, [2, 99.7])
-        normalized = (image.astype(np.float32) - vmin) / max(vmax - vmin, 1)
-        return (255 * np.clip(normalized, 0, 1)).astype(np.uint8)
+    Each camera is displayed with one fixed (vmin, vmax), determined from the sampled
+    frames as in generate_summary_video (see `_determine_adaptive_muscle_vrange`,
+    with `vrange_quantiles` as the per-frame quantiles), so that brightness is
+    comparable across samples.
+    """
+    logger = logging.getLogger(__name__)
 
     muscle_metadata_df = pd.read_csv(muscle_metadata_path)
     sample_interval = max(len(muscle_metadata_df) // num_samples, 1)
     sample_muscle_frameids = np.arange(0, len(muscle_metadata_df), sample_interval)
+    filenames = [f"muscle_frame_{i:09d}.tif" for i in sample_muscle_frameids]
 
-    print(f"Generating {len(sample_muscle_frameids)} calcium-fiducial overlay images...")
+    calcium_vrange = _determine_adaptive_muscle_vrange(
+        vrange_quantiles, 1.0, [calcium_images_dir / name for name in filenames]
+    )
+    fiducial_vrange = _determine_adaptive_muscle_vrange(
+        vrange_quantiles, 1.0, [fiducial_images_dir / name for name in filenames]
+    )
+
+    logger.info(
+        f"Generating {len(sample_muscle_frameids)} calcium-fiducial overlay images..."
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
-    for muscle_frameid in sample_muscle_frameids:
+    for muscle_frameid, filename in zip(sample_muscle_frameids, filenames):
         metadata_entry = muscle_metadata_df.iloc[muscle_frameid]
-        assert metadata_entry["muscle_frame_id"] == muscle_frameid
+        if metadata_entry["muscle_frame_id"] != muscle_frameid:
+            raise ValueError(
+                f"Row {muscle_frameid} of {muscle_metadata_path} has muscle frame ID "
+                f"{metadata_entry['muscle_frame_id']}; expected one row per muscle "
+                "frame, in order."
+            )
         behavior_frameid = int(metadata_entry["corresponding_behavior_frame_id"])
-        filename = f"muscle_frame_{muscle_frameid:09d}.tif"
-        calcium = normalize(read_muscle_image(calcium_images_dir / filename))
-        fiducial = normalize(read_muscle_image(fiducial_images_dir / filename))
+        calcium = read_muscle_image(calcium_images_dir / filename)
+        fiducial = read_muscle_image(fiducial_images_dir / filename)
+        calcium = _to_uint8(calcium, calcium_vrange)
+        fiducial = _to_uint8(fiducial, fiducial_vrange)
         overlay = np.dstack([fiducial, calcium, fiducial])  # BGR
         overlay_path = output_dir / f"behavior_frame_{behavior_frameid:06d}.jpg"
         cv2.imwrite(str(overlay_path), overlay)
+
+
+def _to_uint8(image: np.ndarray, vrange: tuple[int, int]) -> np.ndarray:
+    """Map [vmin, vmax] of `image` to [0, 255], clipping values outside it."""
+    normalized = (image.astype(np.float32) - vrange[0]) / (vrange[1] - vrange[0])
+    return (255 * np.clip(normalized, 0, 1)).astype(np.uint8)
