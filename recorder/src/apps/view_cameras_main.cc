@@ -46,14 +46,14 @@ constexpr int behavior_intensity_max = 255;
 CameraViewWindow::CameraViewWindow(
     const QString &title,
     std::shared_ptr<LatestFrame> frame_holder,
-    void (*reorient)(const cv::Mat &, cv::Mat &),
+    ReorientFunction reorient,
     int histogram_min,
     int histogram_max,
     int default_vmin,
     int default_vmax,
     QWidget *parent)
     : QWidget(parent), frame_holder_(std::move(frame_holder)),
-      reorient_(reorient) {
+      reorient_(std::move(reorient)) {
     setWindowTitle(title);
     resize(window_width, window_height);
 
