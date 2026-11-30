@@ -14,26 +14,28 @@ inline constexpr bool default_enable_muscle = false;
 inline constexpr unsigned int default_beh_frame_rate = 25; // fps
 inline constexpr unsigned int default_beh_exp_time = 1000; // us
 
-// Pin assignments. D10, D11, D12, and D13 (LED_BUILTIN/SCK) are unused; A4/A5
-// are the OLED's I2C bus (see status_display.h). All A pins are used as digital
-// GPIOs.
-inline constexpr int on_off_switch_pin = D8;
+// Pin assignments. D10, D11, D12, D13 (LED_BUILTIN/SCK), and A3 are unused;
+// A4/A5 are the OLED's I2C bus (see status_display.h). All A pins are used as
+// digital GPIOs.
+inline constexpr int on_off_switch_pin = D2;
 
-inline constexpr int beh_cam_pin = A7;
-inline constexpr int ir_led_pin = D5;
+inline constexpr int status_led_red_pin = D3;
+inline constexpr int status_led_green_pin = D4;
+inline constexpr int status_led_blue_pin = D5;
+
+inline constexpr int beh_cam_pin = D6;
+inline constexpr int blue_led_pin = D7;
+inline constexpr int calcium_cam_status_pin = D8;
+inline constexpr int fiducial_cam_status_pin = D9;
+
+// CCS (LED driver) trigger channels. Channel 1 is the IR LED; channels 2 and 3
+// are the optogenetics channels.
+inline constexpr int ir_led_pin = A0;
+inline constexpr int opto_ch2_pin = A1;
+inline constexpr int opto_ch3_pin = A2;
 
 // The muscle camera trigger and acquire-enable lines each drive both PCO
 // cameras (calcium and fiducial) in parallel.
-inline constexpr int musc_cam_trigger_pin = A3;
-inline constexpr int musc_cam_acquire_enable_pin = A2;
-inline constexpr int calcium_cam_status_pin = A1;
-inline constexpr int fiducial_cam_status_pin = A0;
-inline constexpr int blue_led_pin = A6;
-
-inline constexpr int opto_ch2_pin = D6;
-inline constexpr int opto_ch3_pin = D7;
-
-inline constexpr int status_led_red_pin = D2;
-inline constexpr int status_led_green_pin = D3;
-inline constexpr int status_led_blue_pin = D4;
+inline constexpr int musc_cam_trigger_pin = A6;
+inline constexpr int musc_cam_acquire_enable_pin = A7;
 } // namespace config
