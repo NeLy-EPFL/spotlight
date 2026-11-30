@@ -107,8 +107,9 @@ recorder and the firmware. See [comm_protocol.md](comm_protocol.md) and
 
 - `recorder/` — the C++ recorder and its programs ([`align-cameras`](recorder/align_cameras.md),
   [`run-arena-registration-scan`](recorder/run_arena_registration_scan.md),
-  [`run-spotlight`](recorder/run_spotlight.md), and `run-spotlight-headless`; see
-  [above](#recording-logic-and-front-ends)).
+  [`run-spotlight`](recorder/run_spotlight.md), `run-spotlight-headless` (see
+  [above](#recording-logic-and-front-ends)), and `view-cameras`, a live view of
+  the three cameras in separate windows).
 - `trigger_firmware/` — the microcontroller firmware (PlatformIO).
 - `comm_protocol/` — the shared JSON protocol library (CMake; included by both of
   the above).

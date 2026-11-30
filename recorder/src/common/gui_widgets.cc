@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include <QWheelEvent>
+
 #include "recorder/common/utils.h"
 
 namespace {
@@ -10,6 +12,8 @@ namespace {
 constexpr int histogram_num_bins = 256;
 constexpr int slider_area_height = 12;
 constexpr int handle_half_width = 5;
+// Zoom factor of ZoomableImageView per mouse-wheel step
+constexpr double zoom_step = 1.25;
 } // namespace
 
 QImage cv_mat_to_q_image(const cv::Mat &mat) {
@@ -187,4 +191,34 @@ void MuscleHistogramWidget::mouseMoveEvent(QMouseEvent *event) {
         vmax_ = std::max(value, vmin_);
     }
     update();
+}
+
+ZoomableImageView::ZoomableImageView(QWidget *parent)
+    : QGraphicsView(parent) {
+    QGraphicsScene *scene = new QGraphicsScene(this);
+    pixmap_item_ = scene->addPixmap(QPixmap());
+    setScene(scene);
+    setDragMode(QGraphicsView::ScrollHandDrag);
+    setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+    setBackgroundBrush(Qt::black);
+}
+
+void ZoomableImageView::set_image(const QImage &image) {
+    pixmap_item_->setPixmap(QPixmap::fromImage(image));
+    scene()->setSceneRect(pixmap_item_->boundingRect());
+    if (fit_to_view_) {
+        fitInView(pixmap_item_, Qt::KeepAspectRatio);
+    }
+}
+
+void ZoomableImageView::wheelEvent(QWheelEvent *event) {
+    double factor = event->angleDelta().y() > 0 ? zoom_step : 1.0 / zoom_step;
+    scale(factor, factor);
+    fit_to_view_ = false;
+}
+
+void ZoomableImageView::mouseDoubleClickEvent(QMouseEvent *event) {
+    Q_UNUSED(event);
+    fit_to_view_ = true;
+    fitInView(pixmap_item_, Qt::KeepAspectRatio);
 }

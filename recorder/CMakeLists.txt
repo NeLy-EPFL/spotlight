@@ -214,6 +214,29 @@ target_link_libraries(align-cameras PRIVATE yaml-cpp)
 target_link_libraries(align-cameras PRIVATE comm_protocol)
 set_target_properties(align-cameras PROPERTIES AUTOMOC ON)
 
+# --- view-cameras ------------------------------------------------------------
+# Live view of the three cameras, each in its own window.
+add_executable(view-cameras
+    src/apps/view_cameras_main.cc
+    src/common/gui_widgets.cc
+    src/apps/shared_memory_utils.cc
+    src/peripherals/behavior_camera.cc
+    src/peripherals/muscle_camera.cc
+    src/peripherals/arduino_communication.cc
+    src/common/behavior_recording.cc
+    src/common/muscle_recording.cc
+    src/common/recorder_config.cc
+    src/common/loop_monitors.cc
+    src/common/utils.cc
+    src/common/cli.cc)
+target_include_directories(view-cameras PRIVATE ${RECORDER_INCLUDE_DIR})
+target_link_libraries(view-cameras PRIVATE pthread rt dl)
+target_link_libraries(view-cameras PRIVATE Qt6::Widgets Qt6::SerialPort)
+target_link_libraries(view-cameras PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(view-cameras PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
+target_link_libraries(view-cameras PRIVATE yaml-cpp)
+target_link_libraries(view-cameras PRIVATE comm_protocol)
+
 # --- run-arena-registration-scan ---------------------------------------------
 # Automated mapping-board scan over the translation-stage positions.
 find_library(DMTX_LIB NAMES dmtx REQUIRED)
@@ -295,6 +318,7 @@ install(
         run-spotlight
         run-spotlight-headless
         align-cameras
+        view-cameras
         run-arena-registration-scan
         run-charuco-homography-scan
     RUNTIME DESTINATION

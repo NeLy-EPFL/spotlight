@@ -11,6 +11,7 @@ The closed-loop control and recording programs implemented in C++. A set of offl
         - `run-arena-registration-scan`: move the translation stages to predefined positions and capture fiducial-marker snapshots, used by a Python tool to build a camera–stage–arena coordinate mapping.
         - `run-spotlight`: the main program to record experimental data.
         - `run-spotlight-headless`: `run-spotlight` without the GUI, for automated testing and performance analysis.
+        - `view-cameras`: live view of the behavior (IR), calcium, and fiducial cameras in three separate windows, triggered as in `run-spotlight`'s live preview with muscle imaging enabled. Each window zooms (mouse wheel; drag to pan, double-click to fit) and has its own black/white levels (histogram range slider). Nothing is saved.
     - The behavior (Euresys) camera runs in-process; the two muscle (PCO) cameras run in one separate process (`pco-camera-server`) communicating over shared memory. See [`docs/architecture.md`](docs/architecture.md) for details.
 - **`trigger_firmware/`**: The embedded code that runs on the triggering microcontroller.
 - **`comm_protocol/`**: A lightweight JSON-based library for serial communication between the recorder and the microcontroller. Designed to be included by both sides; avoids exceptions to respect the microcontroller's linear workflow.

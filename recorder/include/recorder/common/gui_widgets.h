@@ -3,6 +3,8 @@
 #include <vector>
 
 #include <QColor>
+#include <QGraphicsPixmapItem>
+#include <QGraphicsView>
 #include <QImage>
 #include <QMouseEvent>
 #include <QPainter>
@@ -37,7 +39,7 @@ class MuscleHistogramWidget : public QWidget {
         QWidget *parent = nullptr);
 
     // Recompute the histogram from a 16-bit (CV_16UC1) muscle frame and
-    // repaint.
+    // repaint. 8-bit (CV_8UC1) frames work too, with a [0, 255] range.
     void set_image(const cv::Mat &image16_bit);
     // set_image(), then return the frame converted to 8 bits with the selected
     // [vmin, vmax] window (empty if the frame is empty).
@@ -68,4 +70,22 @@ class MuscleHistogramWidget : public QWidget {
     QColor bin_color_;
     std::vector<float> histogram_; // bin heights normalized to [0, 1]
     DraggedHandle dragged_handle_ = DraggedHandle::none;
+};
+
+// Image view that zooms with the mouse wheel (around the cursor) and pans by
+// dragging. It fits the image to the view until the user zooms;
+// double-clicking fits it again.
+class ZoomableImageView : public QGraphicsView {
+  public:
+    explicit ZoomableImageView(QWidget *parent = nullptr);
+
+    void set_image(const QImage &image);
+
+  protected:
+    void wheelEvent(QWheelEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+
+  private:
+    QGraphicsPixmapItem *pixmap_item_;
+    bool fit_to_view_ = true;
 };
