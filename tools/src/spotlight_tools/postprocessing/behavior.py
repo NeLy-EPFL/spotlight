@@ -485,6 +485,30 @@ def _save_transformation_metadata(
     logger.info("Finished saving transformation metadata")
 
 
+def load_pre_alignment_keypoints(
+    metadata_path: Path, keypoints_code2name: dict[str, str]
+) -> np.ndarray:
+    """Load the pre-alignment 2D pose saved by a previous run (see
+    `_save_transformation_metadata`), e.g. to reuse it instead of running SLEAP.
+
+    Args:
+        metadata_path (Path): Path to the `behavior_alignment_transforms.h5` file.
+        keypoints_code2name (dict[str, str]): The configured keypoints, which must
+            match the saved ones.
+
+    Returns:
+        np.ndarray: Keypoints with shape (num_frames, num_keypoints, 2).
+    """
+    with h5py.File(metadata_path, "r") as hf:
+        ds = hf["keypoints_xy_pre_alignment"]
+        if list(ds.attrs["keypoint_names"]) != list(keypoints_code2name.values()):
+            raise ValueError(
+                f"Keypoints in {metadata_path} do not match the configured pose2d "
+                "keypoint_names."
+            )
+        return ds[:]
+
+
 # if __name__ == "__main__":
 #     from spotlight_tools.common import load_spotlight_tools_config
 

@@ -1,6 +1,5 @@
 import sys
 import os
-import h5py
 import tyro
 import logging
 from pathlib import Path
@@ -8,7 +7,10 @@ from dataclasses import dataclass
 
 from spotlight_tools.common import load_spotlight_tools_config
 from spotlight_tools.postprocessing.stage import interp_stage_pos_at_behavior_frames
-from spotlight_tools.postprocessing.behavior import decode_and_align_all_behavior_frames
+from spotlight_tools.postprocessing.behavior import (
+    decode_and_align_all_behavior_frames,
+    load_pre_alignment_keypoints,
+)
 from spotlight_tools.postprocessing.muscle import warp_all_muscle_frames_to_behavior
 from spotlight_tools.postprocessing.visualize import (
     generate_summary_video,
@@ -304,16 +306,9 @@ def postprocess_recording_data(
         precomputed_keypoints_xy = None
         if params.reuse_pose_estimation:
             logger.info(f"Reusing 2D pose from {alignment_metadata_path}")
-            with h5py.File(alignment_metadata_path, "r") as hf:
-                ds = hf["keypoints_xy_pre_alignment"]
-                if list(ds.attrs["keypoint_names"]) != list(
-                    config["pose2d"]["keypoint_names"].values()
-                ):
-                    raise ValueError(
-                        f"Keypoints in {alignment_metadata_path} do not match the "
-                        "configured pose2d keypoint_names."
-                    )
-                precomputed_keypoints_xy = ds[:]
+            precomputed_keypoints_xy = load_pre_alignment_keypoints(
+                alignment_metadata_path, config["pose2d"]["keypoint_names"]
+            )
         logger.info("Decoding and transforming behavior frames...")
         decode_and_align_all_behavior_frames(
             raw_behavior_frame_paths=raw_behavior_images_paths,
