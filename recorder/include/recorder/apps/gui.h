@@ -139,8 +139,8 @@ class MainGUIWindow : public QWidget {
     QCheckBox *calcium_channel_check_box_;
     QCheckBox *fiducial_channel_check_box_;
     QCheckBox *behavior_channel_check_box_;
-    MuscleHistogramWidget *calcium_histogram_widget_;
-    MuscleHistogramWidget *fiducial_histogram_widget_;
+    HistogramWidget *calcium_histogram_widget_;
+    HistogramWidget *fiducial_histogram_widget_;
     QTimer *image_display_timer_;
 
   protected:

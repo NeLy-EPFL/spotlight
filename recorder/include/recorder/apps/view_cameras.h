@@ -40,7 +40,7 @@ class CameraViewWindow : public QWidget {
     void (*reorient_)(const cv::Mat &, cv::Mat &);
     QTimer timer_;
     ZoomableImageView *view_;
-    MuscleHistogramWidget *histogram_widget_;
+    HistogramWidget *histogram_widget_;
 };
 
 // Stream the behavior (IR) camera and the calcium and fiducial cameras with the

@@ -283,7 +283,7 @@ AlignCamerasWindow::AlignCamerasWindow(
         // Same histogram range as in run-spotlight
         std::string role_name =
             pco_shared_memory::role_to_string(muscle_camera_roles[i]);
-        histogram_widgets_[i] = new MuscleHistogramWidget(
+        histogram_widgets_[i] = new HistogramWidget(
             recorder_config.get_parameter<int>(
                 "muscle_camera", "histogram_display_min_" + role_name),
             recorder_config.get_parameter<int>(
