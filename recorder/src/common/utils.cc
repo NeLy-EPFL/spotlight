@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 #include <tiffio.h>
 
@@ -9,6 +10,33 @@ uint64_t get_current_time_microseconds() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
                std::chrono::high_resolution_clock::now().time_since_epoch())
         .count();
+}
+
+std::string get_local_time_iso8601() {
+    std::chrono::system_clock::time_point now =
+        std::chrono::system_clock::now();
+    std::time_t now_seconds = std::chrono::system_clock::to_time_t(now);
+    std::tm local_time{};
+    localtime_r(&now_seconds, &local_time);
+    long long milliseconds =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            now.time_since_epoch())
+            .count() %
+        1000;
+
+    char date_time[32];
+    char utc_offset[8]; // "+hhmm"
+    std::strftime(
+        date_time, sizeof(date_time), "%Y-%m-%dT%H:%M:%S", &local_time);
+    std::strftime(utc_offset, sizeof(utc_offset), "%z", &local_time);
+    // ISO 8601 extended format puts a colon in the offset: "+hh:mm"
+    std::string offset(utc_offset);
+    return fmt::format(
+        "{}.{:03d}{}:{}",
+        date_time,
+        milliseconds,
+        offset.substr(0, 3),
+        offset.substr(3));
 }
 
 cv::Mat make_pseudo_bgr_image_from_three_frames(
