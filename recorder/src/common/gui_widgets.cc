@@ -31,7 +31,7 @@ QImage cv_mat_to_q_image(const cv::Mat &mat) {
         .copy();
 }
 
-MuscleHistogramWidget::MuscleHistogramWidget(
+HistogramWidget::HistogramWidget(
     int histogram_min,
     int histogram_max,
     int default_vmin,
@@ -44,8 +44,8 @@ MuscleHistogramWidget::MuscleHistogramWidget(
     setMinimumHeight(histogram_widget_height);
 }
 
-void MuscleHistogramWidget::set_image(const cv::Mat &image16_bit) {
-    if (image16_bit.empty()) {
+void HistogramWidget::set_image(const cv::Mat &image) {
+    if (image.empty()) {
         return;
     }
     int num_bins = static_cast<int>(histogram_.size());
@@ -58,7 +58,7 @@ void MuscleHistogramWidget::set_image(const cv::Mat &image16_bit) {
     const float *ranges[] = {value_range};
     cv::Mat hist;
     cv::calcHist(
-        &image16_bit, 1, channels, cv::Mat(), hist, 1, hist_size, ranges);
+        &image, 1, channels, cv::Mat(), hist, 1, hist_size, ranges);
     // Normalize bin heights to the tallest bin so the histogram fills the
     // available height regardless of frame size / brightness.
     double max_bin = 0.0;
@@ -71,23 +71,23 @@ void MuscleHistogramWidget::set_image(const cv::Mat &image16_bit) {
     update();
 }
 
-cv::Mat MuscleHistogramWidget::update_and_normalize(const cv::Mat &image16_bit) {
+cv::Mat HistogramWidget::update_and_normalize(const cv::Mat &image) {
     cv::Mat image8_bit;
-    if (image16_bit.empty()) {
+    if (image.empty()) {
         return image8_bit;
     }
-    set_image(image16_bit);
-    convert16_bit_to8_bit(image16_bit, image8_bit, vmin_, vmax_);
+    set_image(image);
+    convert16_bit_to8_bit(image, image8_bit, vmin_, vmax_);
     return image8_bit;
 }
 
-int MuscleHistogramWidget::value_to_x(int value) const {
+int HistogramWidget::value_to_x(int value) const {
     int usable_width = std::max(1, width() - 2 * handle_half_width);
     return handle_half_width + (value - histogram_min_) * usable_width /
                                    std::max(1, histogram_max_ - histogram_min_);
 }
 
-int MuscleHistogramWidget::x_to_value(int x) const {
+int HistogramWidget::x_to_value(int x) const {
     int usable_width = std::max(1, width() - 2 * handle_half_width);
     int value = histogram_min_ + (x - handle_half_width) *
                                      (histogram_max_ - histogram_min_) /
@@ -95,7 +95,7 @@ int MuscleHistogramWidget::x_to_value(int x) const {
     return std::clamp(value, histogram_min_, histogram_max_);
 }
 
-void MuscleHistogramWidget::paintEvent(QPaintEvent *event) {
+void HistogramWidget::paintEvent(QPaintEvent *event) {
     Q_UNUSED(event);
     QPainter painter(this);
 
@@ -169,7 +169,7 @@ void MuscleHistogramWidget::paintEvent(QPaintEvent *event) {
         QString("max %1").arg(vmax_));
 }
 
-void MuscleHistogramWidget::mousePressEvent(QMouseEvent *event) {
+void HistogramWidget::mousePressEvent(QMouseEvent *event) {
     int x = static_cast<int>(event->position().x());
     // Grab whichever handle is closer to the click.
     dragged_handle_ =
@@ -179,7 +179,7 @@ void MuscleHistogramWidget::mousePressEvent(QMouseEvent *event) {
     mouseMoveEvent(event);
 }
 
-void MuscleHistogramWidget::mouseMoveEvent(QMouseEvent *event) {
+void HistogramWidget::mouseMoveEvent(QMouseEvent *event) {
     if (dragged_handle_ == DraggedHandle::none) {
         return;
     }

@@ -389,7 +389,7 @@ QLayout *MainGUIWindow::create_muscle_preview_pane(
             return recorder_config_.get_parameter<int>(
                 "muscle_camera", key + "_" + role_name);
         };
-        return new MuscleHistogramWidget(
+        return new HistogramWidget(
             get_parameter("histogram_display_min"),
             get_parameter("histogram_display_max"),
             get_parameter("default_display_vmin"),

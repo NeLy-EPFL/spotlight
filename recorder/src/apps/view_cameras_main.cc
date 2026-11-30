@@ -58,7 +58,7 @@ CameraViewWindow::CameraViewWindow(
     resize(window_width, window_height);
 
     view_ = new ZoomableImageView(this);
-    histogram_widget_ = new MuscleHistogramWidget(
+    histogram_widget_ = new HistogramWidget(
         histogram_min, histogram_max, default_vmin, default_vmax);
     histogram_widget_->setFixedHeight(histogram_widget_height);
     QVBoxLayout *layout = new QVBoxLayout(this);

@@ -62,7 +62,7 @@ class AlignCamerasWindow : public QWidget {
     QTimer timer_;
     QLabel *behavior_label_;
     std::array<ClickableImageLabel *, 2> muscle_labels_;
-    std::array<MuscleHistogramWidget *, 2> histogram_widgets_;
+    std::array<HistogramWidget *, 2> histogram_widgets_;
 };
 
 void align_camera(const std::filesystem::path &profile_dir);

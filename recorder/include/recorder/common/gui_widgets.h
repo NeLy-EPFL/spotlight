@@ -18,19 +18,19 @@
 // via QPixmap::fromImage).
 QImage cv_mat_to_q_image(const cv::Mat &mat);
 
-// Height of MuscleHistogramWidget (px)
+// Height of HistogramWidget (px)
 inline constexpr int histogram_widget_height = 65;
 
-// Live histogram of the muscle camera image with a two-handle range slider
-// underneath. The two handles select the [vmin, vmax] intensity window used to
-// normalize the displayed muscle image (pixels <= vmin are black, >= vmax are
-// white). The min handle can never cross past the max handle. Both the
+// Live histogram of a camera image (16-bit muscle or 8-bit behavior) with a
+// two-handle range slider underneath. The two handles select the [vmin, vmax]
+// intensity window used to normalize the displayed image (pixels <= vmin are
+// black, >= vmax are white). The min handle can never cross past the max handle. Both the
 // histogram x-axis and the slider span the fixed [histogram_min, histogram_max]
 // intensity range read from the recorder config. The histogram bars are drawn
 // in `bin_color`.
-class MuscleHistogramWidget : public QWidget {
+class HistogramWidget : public QWidget {
   public:
-    MuscleHistogramWidget(
+    HistogramWidget(
         int histogram_min,
         int histogram_max,
         int default_vmin,
@@ -38,12 +38,12 @@ class MuscleHistogramWidget : public QWidget {
         QColor bin_color = QColor(180, 180, 180),
         QWidget *parent = nullptr);
 
-    // Recompute the histogram from a 16-bit (CV_16UC1) muscle frame and
-    // repaint. 8-bit (CV_8UC1) frames work too, with a [0, 255] range.
-    void set_image(const cv::Mat &image16_bit);
+    // Recompute the histogram from a 16-bit (CV_16UC1) or 8-bit (CV_8UC1)
+    // frame and repaint.
+    void set_image(const cv::Mat &image);
     // set_image(), then return the frame converted to 8 bits with the selected
     // [vmin, vmax] window (empty if the frame is empty).
-    cv::Mat update_and_normalize(const cv::Mat &image16_bit);
+    cv::Mat update_and_normalize(const cv::Mat &image);
 
     int vmin() const {
         return vmin_;
