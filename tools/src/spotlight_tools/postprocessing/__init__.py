@@ -18,7 +18,8 @@ visualize
     Generate summary video, 2-D pose overlays, muscle-behavior and
     calcium-fiducial overlay samples, and stage-trajectory plot.
 io
-    Low-level helpers: find per-frame files, check output path consistency.
+    Low-level helpers: find per-frame files and processed calcium frames, check
+    output path consistency.
 """
 
 # fmt: off
@@ -37,6 +38,7 @@ from .muscle import match_muscle_frameid_to_behavior_frameid as match_muscle_fra
 from .stage import interp_stage_pos_at_behavior_frames as interp_stage_pos_at_behavior_frames 
 
 from .io import find_files_per_frame_by_suffix as find_files_per_frame_by_suffix
+from .io import find_processed_calcium_images_dir as find_processed_calcium_images_dir
 
 from .visualize import visualize_stage_trajectory as visualize_stage_trajectory
 from .visualize import generate_summary_video as generate_summary_video

@@ -52,6 +52,53 @@ def find_files_per_frame_by_suffix(
     return sorted_files_by_frame
 
 
+def find_processed_calcium_images_dir(
+    processed_dir: Path, align_fly: bool = True
+) -> Path:
+    """
+    Find the warped calcium frames that `postprocess-recording --with-muscle` saved
+    in a recording's `processed/` directory: `aligned_calcium_images/`, or
+    `fullsize_calcium_images/` if `align_fly` is False. Recordings processed before
+    the fiducial camera was added have them in `aligned_muscle_images/` (or
+    `fullsize_muscle_images/`) instead; these are found too, with a warning.
+
+    Args:
+        processed_dir (Path): The recording's `processed/` directory.
+        align_fly (bool): Whether the recording was processed with `align_fly`.
+
+    Returns:
+        Path: The directory of the warped calcium frames.
+
+    Raises:
+        FileNotFoundError: If neither directory exists.
+    """
+    prefix = "aligned" if align_fly else "fullsize"
+    calcium_images_dir = Path(processed_dir) / f"{prefix}_calcium_images"
+    if calcium_images_dir.is_dir():
+        return calcium_images_dir
+    legacy_dir = _find_legacy_processed_calcium_images_dir(processed_dir, prefix)
+    if legacy_dir is not None:
+        return legacy_dir
+    raise FileNotFoundError(f"No processed calcium frames in {calcium_images_dir}")
+
+
+def _find_legacy_processed_calcium_images_dir(
+    processed_dir: Path, prefix: str
+) -> Path | None:
+    """The `find_processed_calcium_images_dir` result for recordings processed
+    before the fiducial camera was added, when the calcium frames were saved to
+    `{prefix}_muscle_images/`; None if that directory does not exist."""
+    legacy_dir = Path(processed_dir) / f"{prefix}_muscle_images"
+    if not legacy_dir.is_dir():
+        return None
+    logging.getLogger(__name__).warning(
+        f"{processed_dir} has the calcium frames in the old {legacy_dir.name}/ "
+        f"folder (now {prefix}_calcium_images/). Rerun postprocess-recording to "
+        "get the current layout."
+    )
+    return legacy_dir
+
+
 def check_output_path_against_alignment_flag(output_path: Path, align_fly: bool):
     """Check if the output path suggests the output is aligned when it's not, or vice
     versa. If so, log an error message."""
