@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include <QCloseEvent>
@@ -17,13 +18,15 @@
 // white levels. Closing any camera window quits the program.
 class CameraViewWindow : public QWidget {
   public:
-    // `reorient` rotates/flips a frame into the display orientation.
+    // Rotates/flips a frame (source, target) into the display orientation
+    using ReorientFunction = std::function<void(const cv::Mat &, cv::Mat &)>;
+
     // [histogram_min, histogram_max] is the intensity range of the histogram;
     // [default_vmin, default_vmax] the initial black and white levels.
     CameraViewWindow(
         const QString &title,
         std::shared_ptr<LatestFrame> frame_holder,
-        void (*reorient)(const cv::Mat &, cv::Mat &),
+        ReorientFunction reorient,
         int histogram_min,
         int histogram_max,
         int default_vmin,
@@ -37,7 +40,7 @@ class CameraViewWindow : public QWidget {
     void update_image();
 
     std::shared_ptr<LatestFrame> frame_holder_;
-    void (*reorient_)(const cv::Mat &, cv::Mat &);
+    ReorientFunction reorient_;
     QTimer timer_;
     ZoomableImageView *view_;
     MuscleHistogramWidget *histogram_widget_;
