@@ -191,7 +191,9 @@ def warp_all_muscle_frames_to_behavior(
     # true behavior group. Without this, a single silent drop (contiguous ids on disk)
     # offsets every later muscle<->behavior pairing by one group -- see
     # _detect_dropped_muscle_frames.
-    slots, num_dropped = _detect_dropped_muscle_frames(muscle_acquired_time_us)
+    slots, num_dropped = _detect_dropped_muscle_frames(
+        muscle_acquired_time_us, behavior_group_df["acquired_time_us"].to_numpy()
+    )
     if num_dropped:
         skipped_groups = sorted(
             set(range(int(slots[0]), int(slots[-1]) + 1)) - set(slots.tolist())
@@ -554,6 +556,7 @@ def _count_leading_orphan_muscle_frames(
 
 def _detect_dropped_muscle_frames(
     acquired_time_us,
+    behavior_group_acquired_time_us,
     *,
     gap_threshold: float = 1.5,
     persistence_window: int = 12,
@@ -579,9 +582,18 @@ def _detect_dropped_muscle_frames(
     surplus magnitude is read from the persistent level shift, not from the raw gap size,
     which jitter can inflate.
 
+    The trigger controller's periodic re-sync of the muscle cameras also leaves a ~2x
+    gap with the same persistent surplus, but loses no frame: the behavior camera is
+    triggered from the muscle camera and pauses with it. A gap is therefore only a drop
+    if the behavior groups show no gap at the same point (the group the muscle frame
+    after the gap would occupy if nothing was dropped).
+
     Args:
         acquired_time_us: Per-frame acquisition timestamps (microseconds) of the kept
             muscle frames, in capture order.
+        behavior_group_acquired_time_us: Acquisition timestamps (microseconds) of the
+            first behavior frame of each behavior group, i.e. of the behavior frames at
+            multiples of the sync ratio.
         gap_threshold: An inter-frame interval above this many nominal periods is a
             candidate drop location.
         persistence_window: Number of frames on each side used to measure whether a
@@ -605,12 +617,21 @@ def _detect_dropped_muscle_frames(
     # Elapsed muscle periods relative to a no-drop grid: rises by ~1 permanently at a
     # real drop, wanders (bounded, self-correcting) under timestamp jitter.
     excess = t / period - np.arange(n)
+    group_intervals = np.diff(np.asarray(behavior_group_acquired_time_us, dtype=float))
+    group_period = float(np.median(group_intervals))
     w = persistence_window
     num_dropped_before = np.zeros(n, dtype=int)
     running = 0
     for i in range(1, n):
         gap_periods = (t[i] - t[i - 1]) / period
-        if gap_periods > gap_threshold:
+        # Behavior groups i - 1 + running and i + running would hold frames i - 1 and i if
+        # nothing was dropped at i; a gap between them too means a re-sync.
+        group = i + running
+        is_resync = (
+            group <= len(group_intervals)
+            and group_intervals[group - 1] / group_period > gap_threshold
+        )
+        if gap_periods > gap_threshold and not is_resync:
             # Missed frames = persistent level shift straddling the gap (robust to the
             # exact gap size), positive only when the surplus is not repaid by jitter.
             before = np.median(excess[max(0, i - w):i])
