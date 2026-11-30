@@ -238,7 +238,7 @@ def postprocess_recording_data(
     # Output
     behavior_frames_metadata_path = processed_dir / "behavior_frames_metadata.csv"
     stage_trajectory_viz_path = processed_dir / "stage_trajectory.png"
-    processed_muscle_frames_dir = None
+    processed_calcium_frames_dir = None
     processed_fiducial_frames_dir = None
     muscle_frames_metadata_path = None
     overlay_samples_dir = None
@@ -248,7 +248,7 @@ def postprocess_recording_data(
         alignment_metadata_path = processed_dir / "behavior_alignment_transforms.h5"
         summary_video_path = processed_dir / "aligned_summary_video.mp4"
         if params.with_muscle:
-            processed_muscle_frames_dir = processed_dir / "aligned_muscle_images/"
+            processed_calcium_frames_dir = processed_dir / "aligned_muscle_images/"
             processed_fiducial_frames_dir = processed_dir / "aligned_fiducial_images/"
             overlay_samples_dir = processed_dir / "aligned_2camera_overlay_samples/"
             fiducial_overlay_samples_dir = (
@@ -259,7 +259,7 @@ def postprocess_recording_data(
         alignment_metadata_path = None
         summary_video_path = processed_dir / "fullsize_summary_video.mp4"
         if params.with_muscle:
-            processed_muscle_frames_dir = processed_dir / "fullsize_muscle_images/"
+            processed_calcium_frames_dir = processed_dir / "fullsize_muscle_images/"
             processed_fiducial_frames_dir = processed_dir / "fullsize_fiducial_images/"
             overlay_samples_dir = processed_dir / "fullsize_2camera_overlay_samples/"
             fiducial_overlay_samples_dir = (
@@ -341,7 +341,7 @@ def postprocess_recording_data(
             experiment_parameters_path=experiment_parameters_path,
             processed_behavior_frame_metadata_path=behavior_frames_metadata_path,
             raw_muscle_images_dir=raw_muscle_images_dir,
-            transformed_muscle_images_output_dir=processed_muscle_frames_dir,
+            transformed_calcium_images_output_dir=processed_calcium_frames_dir,
             transformed_fiducial_images_output_dir=processed_fiducial_frames_dir,
             muscle_metadata_output_path=muscle_frames_metadata_path,
             homography_path=homography_path,
@@ -362,7 +362,7 @@ def postprocess_recording_data(
             output_path=summary_video_path,
             with_muscle=params.with_muscle,
             draw_2dpose=params.align_fly,
-            muscle_images_dir=processed_muscle_frames_dir,
+            calcium_images_dir=processed_calcium_frames_dir,
             muscle_metadata_path=muscle_frames_metadata_path,
             experiment_parameters_path=experiment_parameters_path,
             pose_2d_path=alignment_metadata_path,
@@ -381,7 +381,7 @@ def postprocess_recording_data(
             logger.info("Generating muscle-behavior overlay samples...")
             generate_overlay_samples(
                 behavior_video_path=processed_behavior_video_path,
-                muscle_images_dir=processed_muscle_frames_dir,
+                calcium_images_dir=processed_calcium_frames_dir,
                 muscle_metadata_path=muscle_frames_metadata_path,
                 experiment_parameters_path=experiment_parameters_path,
                 output_dir=overlay_samples_dir,
@@ -392,7 +392,7 @@ def postprocess_recording_data(
             if processed_fiducial_frames_dir.exists():
                 logger.info("Generating calcium-fiducial overlay samples...")
                 generate_calcium_fiducial_overlay_samples(
-                    muscle_images_dir=processed_muscle_frames_dir,
+                    calcium_images_dir=processed_calcium_frames_dir,
                     fiducial_images_dir=processed_fiducial_frames_dir,
                     muscle_metadata_path=muscle_frames_metadata_path,
                     output_dir=fiducial_overlay_samples_dir,
