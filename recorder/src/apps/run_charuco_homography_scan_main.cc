@@ -19,16 +19,17 @@
  *    With -m (manual stage), the stage is not driven: the user moves it by
  *    hand and presses Enter in a camera window to capture each position (q or
  *    ESC to finish).
- *    Files are then named with the position index as x and 0 as y.
- * 4. Images are saved to:
+ * 4. Images are saved to (position index {p} starting at 1):
  *      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
- *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
+ *          homography_scan_pos{p:03d}_frame{i}.jpg
  *      <profile_dir>/calibration/charuco_homography_scan/muscle_camera/
- *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif   (calcium)
+ *          homography_scan_pos{p:03d}_frame{i}.tif   (calcium)
  *      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
- *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
- *    and the muscle camera ROIs used to:
+ *          homography_scan_pos{p:03d}_frame{i}.tif
+ *    the muscle camera ROIs used to:
  *      <profile_dir>/calibration/charuco_homography_scan/muscle_camera_roi.yaml
+ *    and, in a grid scan, the stage position of each index to:
+ *      <profile_dir>/calibration/charuco_homography_scan/stage_positions.csv
  *
  * After the scan, run `fit_homography.py --profile-dir <profile_dir>` to fit
  * the homography model.
@@ -40,6 +41,7 @@
 
 #include <csignal>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <queue>
 #include <thread>
@@ -138,6 +140,7 @@ void run_charuco_homography_scan(
     reset_output_dir(beh_out);
     reset_output_dir(mus_out);
     reset_output_dir(fid_out);
+    std::filesystem::remove(scan_root / "stage_positions.csv");
     spdlog::info(
         "Output directories prepared: {}", scan_root.string());
 
@@ -290,8 +293,8 @@ void run_charuco_homography_scan(
     const int settling_sleep_ms = 200;
 
     // Let the stage settle, then save frames_per_position frame triplets whose
-    // file names carry (label_x, label_y) as the stage position.
-    auto capture_position = [&](double label_x, double label_y) {
+    // file names carry the position index.
+    auto capture_position = [&](int position_index) {
         // Mechanical vibration settling sleep
         std::this_thread::sleep_for(
             std::chrono::milliseconds(settling_sleep_ms));
@@ -311,8 +314,8 @@ void run_charuco_homography_scan(
                 muscle_recording_state->latest_calcium_frame_holder, mus_time);
         }
         spdlog::debug(
-            "Position ({:.2f}, {:.2f}): dropped {} settling frames",
-            label_x, label_y, settling_frames);
+            "Position {}: dropped {} settling frames",
+            position_index, settling_frames);
 
         // Capture 10 frame triplets (behavior, calcium, fiducial)
         for (int frame_idx = 0; frame_idx < frames_per_position; ++frame_idx) {
@@ -338,11 +341,9 @@ void run_charuco_homography_scan(
             reorient_muscle_image(mus_frame.image, mus_img);
             reorient_muscle_image(fid_frame.image, fid_img);
 
-            // fit_homography.py parses x and y from this name to group frames
-            // by position.
+            // fit_homography.py groups frames by the position in this name
             std::string stem = fmt::format(
-                "homography_scan_x{:.2f}_y{:.2f}_frame{}",
-                label_x, label_y, frame_idx);
+                "homography_scan_pos{:03d}_frame{}", position_index, frame_idx);
 
             cv::imwrite(
                 (beh_out / (stem + ".jpg")).string(), beh_img, jpeg_params);
@@ -356,8 +357,8 @@ void run_charuco_homography_scan(
         }
 
         spdlog::info(
-            "Position ({:.2f}, {:.2f}): saved {} frame triplets",
-            label_x, label_y, frames_per_position);
+            "Position {}: saved {} frame triplets",
+            position_index, frames_per_position);
     };
 
     // ------------------------------------------------------------------
@@ -366,8 +367,7 @@ void run_charuco_homography_scan(
     int position_count = 0;
 
     if (manual_stage) {
-        // The user moves the stage by hand. Positions are labelled by their
-        // index (as x, with y = 0) since the stage position is unknown.
+        // The user moves the stage by hand, so the stage position is unknown
         spdlog::info(
             "Move the stage by hand, then press ENTER in a camera window to "
             "capture the position. Press q or ESC to finish.");
@@ -378,7 +378,7 @@ void run_charuco_homography_scan(
             if (key == 13 || key == 10) { // ENTER
                 ++position_count;
                 spdlog::info("Capturing position {}", position_count);
-                capture_position(position_count, 0.0);
+                capture_position(position_count);
             }
         }
     } else {
@@ -404,6 +404,11 @@ void run_charuco_homography_scan(
         int total_positions = static_cast<int>(grid.size());
 
         MotionControl motion_control(recorder_config);
+
+        // Stage position of each position index, for reference (the fit only
+        // needs the index)
+        std::ofstream positions_csv(scan_root / "stage_positions.csv");
+        positions_csv << "position_index,stage_x_mm,stage_y_mm\n";
 
         while (!grid.empty()) {
             if (interrupt_requested) {
@@ -439,7 +444,9 @@ void run_charuco_homography_scan(
                 show_previews(10);
             }
 
-            capture_position(target_x, target_y);
+            positions_csv << fmt::format(
+                "{},{:.4f},{:.4f}\n", position_count, target_x, target_y);
+            capture_position(position_count);
         }
     }
     spdlog::info("Scan complete ({} positions)", position_count);
