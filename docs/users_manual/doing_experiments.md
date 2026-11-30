@@ -78,8 +78,8 @@ postprocess-recording --recording-dir <save_dir>/
 The pipeline:
 1. Interpolates stage positions at behavior-frame timestamps.
 2. Unpacks behavior frames and encodes them into an H.264 video; merges per-frame timestamps into a single CSV.
-3. Runs SLEAP pose estimation, then rotates and crops each frame so the fly is centered and upright (when `--align-fly`, the default).
-4. Warps and aligns muscle frames to match (when `--with-muscle`).
-5. Generates a summary video for inspection (when `--make-visualizations`, the default).
+3. Runs SLEAP pose estimation, then rotates and crops each frame so the fly is centered on the thorax and upright, with its heading taken from the abdomen tip to the thorax (when `--align-fly`, the default). `--reuse-pose-estimation` reuses the keypoints of a previous run instead of running SLEAP again.
+4. Warps and aligns muscle frames to match (when `--with-muscle`): calcium frames go to `aligned_muscle_images/` and fiducial frames to `aligned_fiducial_images/` (`fullsize_*` without `--align-fly`), with the same file names. The fiducial frames are skipped if the homography has no `fiducial_to_calcium` (see [Camera homography](../developers_manual/camera_homography.md)). Muscle frames dropped mid-recording are detected from timestamp gaps, so later frames stay paired with the right behavior frames; the gaps left by the periodic muscle camera re-syncs are recognized because the behavior camera pauses too, and are not counted as drops.
+5. Generates a summary video for inspection (when `--make-visualizations`, the default). With `--with-muscle`, it also saves overlays of a sample of frames to check the homographies: behavior (red) with calcium (green) in `aligned_2camera_overlay_samples/`, and calcium (green) with fiducial (magenta) in `aligned_calcium_fiducial_overlay_samples/` (`fullsize_*` without `--align-fly`). Edges should coincide; colored fringes on one side mean a misalignment.
 
 Run `postprocess-recording --help` for full descriptions of the allowed options. Output is written to `<save_dir>/processed/`.

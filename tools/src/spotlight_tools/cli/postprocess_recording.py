@@ -1,5 +1,6 @@
 import sys
 import os
+import h5py
 import tyro
 import logging
 from pathlib import Path
@@ -71,6 +72,12 @@ class PostprocessingParams:
     Useful for iterating on muscle alignment (e.g. tuning `num_orphan_muscle_frames`)
     without re-running the expensive pose-estimation step. Requires those behavior
     outputs to already exist in the processed directory."""
+    
+    reuse_pose_estimation: bool = False
+    """If True, skip SLEAP and reuse the 2D pose (keypoints_xy_pre_alignment) saved in
+    a previous run's behavior_alignment_transforms.h5. Unlike reuse_behavior_alignment,
+    everything else (alignment, behavior video, muscle warping) is recomputed, e.g. to
+    apply a change to the alignment. Requires align_fly and that file to exist."""
     
     homography_path: Path | str | None = None
     """Path to the muscle-to-behavior homography calibration YAML to use for muscle
@@ -185,12 +192,20 @@ def postprocess_recording_data(
     # Validate recording directory
     recording_dir = Path(recording_dir)
     processed_dir = recording_dir / "processed"
+    if params.reuse_pose_estimation and (
+        params.reuse_behavior_alignment or not params.align_fly
+    ):
+        raise ValueError(
+            "reuse_pose_estimation requires align_fly and cannot be combined with "
+            "reuse_behavior_alignment."
+        )
     # When reusing existing behavior outputs the processed directory is expected to
     # already exist, so the "already exists" guard does not apply.
     if (
         processed_dir.exists()
         and not params.overwrite
         and not params.reuse_behavior_alignment
+        and not params.reuse_pose_estimation
     ):
         logger.error(
             f"Processed directory {processed_dir} already exists. "
@@ -286,6 +301,19 @@ def postprocess_recording_data(
         # 2. Run SLEAP to detect fly position and orientation for each frame
         # 3. Rotate and crop each frame to align the fly (centered, facing up)
         config = load_spotlight_tools_config()
+        precomputed_keypoints_xy = None
+        if params.reuse_pose_estimation:
+            logger.info(f"Reusing 2D pose from {alignment_metadata_path}")
+            with h5py.File(alignment_metadata_path, "r") as hf:
+                ds = hf["keypoints_xy_pre_alignment"]
+                if list(ds.attrs["keypoint_names"]) != list(
+                    config["pose2d"]["keypoint_names"].values()
+                ):
+                    raise ValueError(
+                        f"Keypoints in {alignment_metadata_path} do not match the "
+                        "configured pose2d keypoint_names."
+                    )
+                precomputed_keypoints_xy = ds[:]
         logger.info("Decoding and transforming behavior frames...")
         decode_and_align_all_behavior_frames(
             raw_behavior_frame_paths=raw_behavior_images_paths,
@@ -294,6 +322,7 @@ def postprocess_recording_data(
             output_metadata_path=alignment_metadata_path,
             keypoints_code2name=config["pose2d"]["keypoint_names"],
             align_fly=params.align_fly,
+            precomputed_keypoints_xy=precomputed_keypoints_xy,
             use_shm=params.use_shm,
             sleap_batch_size=params.sleap_batch_size,
             crop_dim=params.crop_dim,

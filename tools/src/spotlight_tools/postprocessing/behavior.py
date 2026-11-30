@@ -29,6 +29,7 @@ def decode_and_align_all_behavior_frames(
     output_metadata_path: Path,
     keypoints_code2name: dict[str, str],
     align_fly: bool = True,
+    precomputed_keypoints_xy: np.ndarray | None = None,
     use_shm: bool = False,
     sleap_batch_size: int = 128,
     crop_dim: int = 900,
@@ -58,6 +59,9 @@ def decode_and_align_all_behavior_frames(
         align_fly (bool): If False, skip pose estimation and frame alignment; simply
             decode pseudo-BGR images into separate monochrome frames and save as video.
             Default is True.
+        precomputed_keypoints_xy (np.ndarray | None): Pre-alignment keypoints with
+            shape (num_frames, num_keypoints, 2) from a previous run. If given, SLEAP
+            is skipped and these are used for alignment instead.
         use_shm (bool): Whether to use shared memory (/dev/shm) for temporary files.
             Doing so will avoid duplicated disk read and write, but it is extremely
             sketchy - if the process runs out of shared memory, the entire OS will
@@ -94,15 +98,19 @@ def decode_and_align_all_behavior_frames(
         )
 
         if align_fly:
-            # Run SLEAP 2D pose estimation on single-channel frames
-            logger.info("Running SLEAP 2D pose estimation on expanded frames")
-            keypoints_xy_pre_alignment = estimate_2dpose_sequence(
-                single_channel_frame_paths,
-                sleap_model_dir,
-                keypoints_code2name,
-                output_path=Path(tmpdir) / "sleap_predictions.slp",  # will be deleted
-                batch_size=sleap_batch_size,
-            )
+            if precomputed_keypoints_xy is not None:
+                logger.info("Using precomputed 2D pose instead of running SLEAP")
+                keypoints_xy_pre_alignment = precomputed_keypoints_xy
+            else:
+                # Run SLEAP 2D pose estimation on single-channel frames
+                logger.info("Running SLEAP 2D pose estimation on expanded frames")
+                keypoints_xy_pre_alignment = estimate_2dpose_sequence(
+                    single_channel_frame_paths,
+                    sleap_model_dir,
+                    keypoints_code2name,
+                    output_path=Path(tmpdir) / "sleap_predictions.slp",  # deleted
+                    batch_size=sleap_batch_size,
+                )
 
             # Transform frame by frame based on keypoints
             logger.info("Transforming behavior frames to align the fly")
@@ -318,20 +326,20 @@ def transform_single_frame_to_align(
     keypoints: np.ndarray,
     crop_dim: int,
     thorax_idx: int,
-    neck_idx: int,
     abdomen_idx: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Transform a single behavior frame to align and center the fly.
 
     The transformation rotates the frame so the fly faces upward (head toward
     negative y-axis) and crops around the thorax to center the fly in a square image.
+    The heading is taken from the abdomen tip to the thorax, which SLEAP detects more
+    reliably than the neck.
 
     Args:
         input_frame (np.ndarray): Input frame image as 2D array.
         keypoints (np.ndarray): Keypoint coordinates with shape (num_keypoints, 2).
         crop_dim (int): Output dimensions (actual size is crop_dim x crop_dim pixels).
         thorax_idx (int): Index of the thorax keypoint in SLEAP output.
-        neck_idx (int): Index of the neck keypoint in SLEAP output.
         abdomen_idx (int): Index of the abdomen keypoint in SLEAP output.
 
     Returns:
@@ -341,7 +349,7 @@ def transform_single_frame_to_align(
     """
     # rotation_pivot and heading are both in (x, y), i.e. (col, row)
     rotation_pivot = keypoints[thorax_idx, :]
-    heading = keypoints[neck_idx, :] - keypoints[abdomen_idx, :]
+    heading = keypoints[thorax_idx, :] - keypoints[abdomen_idx, :]
     # arctan2 expects inputs in (y, x) order and returns angle from +x in
     # radians (positive = counter-clockwise)
     current_angle = np.rad2deg(np.arctan2(heading[1], heading[0]))  # arctan2(y, x)
@@ -414,7 +422,6 @@ def _transform_all_frames_to_align(
     )
     num_frames = len(expanded_frame_paths)
     thorax_idx = list(keypoints_code2name.values()).index("thorax")
-    neck_idx = list(keypoints_code2name.values()).index("neck")
     abdomen_idx = list(keypoints_code2name.values()).index("abdomen tip")
 
     def _process_frame(i):
@@ -422,7 +429,7 @@ def _transform_all_frames_to_align(
         keypoints = keypoints_xy_pre_alignment_filled[i, :, :]
         transformed_frame, transformed_keypoints, transform_matrix = (
             transform_single_frame_to_align(
-                input_frame, keypoints, crop_dim, thorax_idx, neck_idx, abdomen_idx
+                input_frame, keypoints, crop_dim, thorax_idx, abdomen_idx
             )
         )
         output_path = output_dir / f"aligned_frame_{i:06d}.jpg"
