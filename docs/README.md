@@ -20,6 +20,6 @@
 - [Host-to-Arduino communication protocol](developers_manual/serial_comm_protocol.md)
 - Spatial calibration
     - [Arena registration](developers_manual/arena_registration.md) for live tracking
-    - [Camera homography](developers_manual/camera_homography.md) for behavior-to-muscle alignment
+    - [Camera homography](developers_manual/camera_homography.md) for behavior-to-muscle and fiducial-to-calcium alignment
 - [Code style](developers_manual/code_style.md)
 - Instructions for AI agents live separately in [`AGENTS.md`](AGENTS.md).

@@ -1,29 +1,39 @@
 /**
  * run-charuco-homography-scan
  *
- * Performs a grid scan over a small stage region to collect paired
- * behavior+muscle images for ChArUco-based homography fitting.
+ * Collects paired behavior+calcium+fiducial images for ChArUco-based
+ * homography fitting, by a grid scan over a small stage region or (-m) at
+ * positions set by hand.
  *
  * Workflow
  * --------
  * 1. Both cameras are started and Arduino triggering is enabled (muscle imaging
  *    on, sync_ratio=1).
+ *    Each camera's live view is shown in its own window throughout.
  * 2. The stage visits each position of a serpentine grid defined by
  *    [homography] scan_x_center_mm, scan_y_center_mm, scan_range_mm,
  *    scan_stride_mm in recorder_config.yaml.
  * 3. At each position the stage is allowed to settle (200 ms sleep +
  *    scan_settling_frames settling frames dropped from each camera), then
- *    10 frame pairs are captured.
+ *    10 frame triplets (behavior, calcium, fiducial) are captured.
+ *    With -m (manual stage), the stage is not driven: the user moves it by
+ *    hand and presses Enter in a camera window to capture each position (q or
+ *    ESC to finish).
+ *    Files are then named with the position index as x and 0 as y.
  * 4. Images are saved to:
  *      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
  *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
  *      <profile_dir>/calibration/charuco_homography_scan/muscle_camera/
+ *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif   (calcium)
+ *      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
  *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
+ *    and the muscle camera ROIs used to:
+ *      <profile_dir>/calibration/charuco_homography_scan/muscle_camera_roi.yaml
  *
  * After the scan, run `fit_homography.py --profile-dir <profile_dir>` to fit
  * the homography model.
  *
- * CLI:  run-charuco-homography-scan -p PROFILE_DIR [OPTIONS]
+ * CLI:  run-charuco-homography-scan -p PROFILE_DIR [-m] [OPTIONS]
  *       (see --help for details)
  */
 #include "recorder/apps/run_charuco_homography_scan.h"
@@ -101,7 +111,8 @@ void reset_output_dir(const std::filesystem::path &dir) {
 
 } // namespace
 
-void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
+void run_charuco_homography_scan(
+    const std::filesystem::path &profile_dir, bool manual_stage) {
     // ------------------------------------------------------------------
     // Load config
     // ------------------------------------------------------------------
@@ -111,20 +122,8 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
         config_path.string());
     RecorderConfig recorder_config(config_path);
 
-    // Read homography scan parameters from the dedicated [homography] section.
-    double x_center = recorder_config.get_parameter<double>(
-        "homography", "scan_x_center_mm");
-    double y_center = recorder_config.get_parameter<double>(
-        "homography", "scan_y_center_mm");
-    double range =
-        recorder_config.get_parameter<double>("homography", "scan_range_mm");
-    double stride =
-        recorder_config.get_parameter<double>("homography", "scan_stride_mm");
     int settling_frames = recorder_config.get_parameter<int>(
         "homography", "scan_settling_frames");
-
-    double motion_velocity = recorder_config.get_parameter<double>(
-        "motion_control", "default_velocity_mm_per_s");
 
     // ------------------------------------------------------------------
     // Prepare output directories (clear old images to avoid stale data)
@@ -132,27 +131,24 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
     std::filesystem::path scan_root =
         profile_dir / "calibration/charuco_homography_scan";
     std::filesystem::path beh_out = scan_root / "behavior_camera";
+    // The calcium camera keeps the "muscle_camera" folder name that
+    // fit_homography.py has always read.
     std::filesystem::path mus_out = scan_root / "muscle_camera";
+    std::filesystem::path fid_out = scan_root / "fiducial_camera";
     reset_output_dir(beh_out);
     reset_output_dir(mus_out);
+    reset_output_dir(fid_out);
     spdlog::info(
         "Output directories prepared: {}", scan_root.string());
-
-    // ------------------------------------------------------------------
-    // Build the scan grid
-    // ------------------------------------------------------------------
-    std::queue<std::pair<double, double>> grid = make_grid(
-        x_center, y_center, range, stride);
-    spdlog::info(
-        "Grid: center=({:.1f}, {:.1f}) mm, range=±{:.1f} mm, "
-        "stride={:.1f} mm → {} positions",
-        x_center, y_center, range, stride, grid.size());
 
     // ------------------------------------------------------------------
     // Load muscle camera ROIs
     // ------------------------------------------------------------------
     std::filesystem::path roi_path = profile_dir / "muscle_camera_roi.yaml";
     MuscleCameraROIs muscle_rois = get_muscle_camera_rois(roi_path);
+    // Keep a copy next to the images: the homographies are only valid for
+    // these ROIs, and fit_homography.py records them with its result.
+    muscle_rois.to_file(scan_root / "muscle_camera_roi.yaml");
 
     // ------------------------------------------------------------------
     // Start camera acquisition threads
@@ -222,10 +218,8 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
         /*muscle_imaging_on=*/true);
 
     // ------------------------------------------------------------------
-    // Set up motion control and shutdown lambda
+    // Set up shutdown lambda
     // ------------------------------------------------------------------
-    MotionControl motion_control(recorder_config);
-
     auto shutdown = [&]() {
         program_state->to_quit.store(true);
         std::this_thread::sleep_for(std::chrono::seconds(1));
@@ -244,55 +238,66 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
     };
 
     // ------------------------------------------------------------------
-    // Scan loop
+    // Live previews: one window per camera
+    // ------------------------------------------------------------------
+    struct PreviewWindow {
+        std::string name;
+        std::shared_ptr<LatestFrame> frame_holder;
+        bool is_muscle;
+    };
+    const std::vector<PreviewWindow> preview_windows = {
+        {"Behavior camera",
+         behavior_recording_state->latest_frame_holder,
+         false},
+        {"Calcium camera",
+         muscle_recording_state->latest_calcium_frame_holder,
+         true},
+        {"Fiducial camera",
+         muscle_recording_state->latest_fiducial_frame_holder,
+         true}};
+    for (const PreviewWindow &window : preview_windows)
+        cv::namedWindow(window.name, cv::WINDOW_NORMAL);
+
+    // Show the latest frame of each camera, then wait up to wait_ms for a key
+    // press in any of the windows. Returns the key code, or -1 if none.
+    auto show_previews = [&](int wait_ms) {
+        for (const PreviewWindow &window : preview_windows) {
+            cv::Mat image = window.frame_holder->get_latest_frame_data().image;
+            if (image.empty())
+                continue;
+            // Downsample before imshow so the display pipeline isn't saturated
+            // by full-resolution frames
+            cv::Mat display;
+            cv::resize(image, display, {}, 0.5, 0.5);
+            if (window.is_muscle) {
+                // Stretch the 16-bit muscle frame to the 8-bit display range
+                cv::normalize(display, display, 0, 255, cv::NORM_MINMAX, CV_8U);
+                reorient_muscle_image(display, display);
+            } else {
+                reorient_behavior_image(display, display);
+            }
+            cv::imshow(window.name, display);
+        }
+        return cv::waitKey(wait_ms);
+    };
+
+    // ------------------------------------------------------------------
+    // Capture at one stage position
     // ------------------------------------------------------------------
     const std::vector<int> jpeg_params = {
         cv::IMWRITE_JPEG_QUALITY, 95};
     const int frames_per_position = 10;
     const int settling_sleep_ms = 200;
 
-    int position_count = 0;
-    int total_positions = static_cast<int>(grid.size());
-
-    while (!grid.empty()) {
-        if (interrupt_requested) {
-            spdlog::info("Interrupt requested, stopping scan");
-            break;
-        }
-
-        auto [target_x, target_y] = grid.front();
-        grid.pop();
-        ++position_count;
-
-        spdlog::info(
-            "Position {}/{}: moving to ({:.2f}, {:.2f}) mm",
-            position_count, total_positions, target_x, target_y);
-
-        // Move stage (non-blocking)
-        try {
-            motion_control.move_absolute(
-                x_axis, target_x, false, motion_velocity);
-            motion_control.move_absolute(
-                y_axis, target_y, false, motion_velocity);
-        } catch (const std::exception &e) {
-            spdlog::error(
-                "Stage move failed for ({:.2f}, {:.2f}): {}",
-                target_x, target_y, e.what());
-            shutdown();
-            return;
-        }
-
-        // Wait until both axes are idle
-        while (!motion_control.check_if_idle(x_axis) ||
-               !motion_control.check_if_idle(y_axis)) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-
+    // Let the stage settle, then save frames_per_position frame triplets whose
+    // file names carry (label_x, label_y) as the stage position.
+    auto capture_position = [&](double label_x, double label_y) {
         // Mechanical vibration settling sleep
         std::this_thread::sleep_for(
             std::chrono::milliseconds(settling_sleep_ms));
 
-        // Drop settling frames from both cameras
+        // Drop settling frames (the fiducial camera runs in lockstep with the
+        // calcium camera, so waiting on the latter is enough)
         for (int i = 0; i < settling_frames; ++i) {
             uint64_t beh_time = behavior_recording_state->latest_frame_holder
                                     ->get_latest_frame_data()
@@ -307,9 +312,9 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
         }
         spdlog::debug(
             "Position ({:.2f}, {:.2f}): dropped {} settling frames",
-            target_x, target_y, settling_frames);
+            label_x, label_y, settling_frames);
 
-        // Capture 10 frame pairs
+        // Capture 10 frame triplets (behavior, calcium, fiducial)
         for (int frame_idx = 0; frame_idx < frames_per_position; ++frame_idx) {
             uint64_t beh_time = behavior_recording_state->latest_frame_holder
                                     ->get_latest_frame_data()
@@ -317,36 +322,132 @@ void run_charuco_homography_scan(const std::filesystem::path &profile_dir) {
             uint64_t mus_time = muscle_recording_state->latest_calcium_frame_holder
                                     ->get_latest_frame_data()
                                     .received_time;
+            uint64_t fid_time = muscle_recording_state->latest_fiducial_frame_holder
+                                    ->get_latest_frame_data()
+                                    .received_time;
 
             FrameData beh_frame = wait_for_next_frame(
                 behavior_recording_state->latest_frame_holder, beh_time);
             FrameData mus_frame = wait_for_next_frame(
                 muscle_recording_state->latest_calcium_frame_holder, mus_time);
+            FrameData fid_frame = wait_for_next_frame(
+                muscle_recording_state->latest_fiducial_frame_holder, fid_time);
 
-            cv::Mat beh_img, mus_img;
+            cv::Mat beh_img, mus_img, fid_img;
             reorient_behavior_image(beh_frame.image, beh_img);
             reorient_muscle_image(mus_frame.image, mus_img);
+            reorient_muscle_image(fid_frame.image, fid_img);
 
+            // fit_homography.py parses x and y from this name to group frames
+            // by position.
             std::string stem = fmt::format(
                 "homography_scan_x{:.2f}_y{:.2f}_frame{}",
-                target_x, target_y, frame_idx);
+                label_x, label_y, frame_idx);
 
             cv::imwrite(
                 (beh_out / (stem + ".jpg")).string(), beh_img, jpeg_params);
             cv::imwrite(
                 (mus_out / (stem + ".tif")).string(), mus_img);
+            cv::imwrite(
+                (fid_out / (stem + ".tif")).string(), fid_img);
+
+            // Keep the preview windows responsive
+            show_previews(1);
         }
 
         spdlog::info(
-            "Position ({:.2f}, {:.2f}): saved {} frame pairs",
-            target_x, target_y, frames_per_position);
-    }
+            "Position ({:.2f}, {:.2f}): saved {} frame triplets",
+            label_x, label_y, frames_per_position);
+    };
 
+    // ------------------------------------------------------------------
+    // Scan loop
+    // ------------------------------------------------------------------
+    int position_count = 0;
+
+    if (manual_stage) {
+        // The user moves the stage by hand. Positions are labelled by their
+        // index (as x, with y = 0) since the stage position is unknown.
+        spdlog::info(
+            "Move the stage by hand, then press ENTER in a camera window to "
+            "capture the position. Press q or ESC to finish.");
+        while (!interrupt_requested) {
+            int key = show_previews(33);
+            if (key == 'q' || key == 27) // q or ESC
+                break;
+            if (key == 13 || key == 10) { // ENTER
+                ++position_count;
+                spdlog::info("Capturing position {}", position_count);
+                capture_position(position_count, 0.0);
+            }
+        }
+    } else {
+        // Read homography scan parameters from the dedicated [homography]
+        // section.
+        double x_center = recorder_config.get_parameter<double>(
+            "homography", "scan_x_center_mm");
+        double y_center = recorder_config.get_parameter<double>(
+            "homography", "scan_y_center_mm");
+        double range =
+            recorder_config.get_parameter<double>("homography", "scan_range_mm");
+        double stride = recorder_config.get_parameter<double>(
+            "homography", "scan_stride_mm");
+        double motion_velocity = recorder_config.get_parameter<double>(
+            "motion_control", "default_velocity_mm_per_s");
+
+        std::queue<std::pair<double, double>> grid = make_grid(
+            x_center, y_center, range, stride);
+        spdlog::info(
+            "Grid: center=({:.1f}, {:.1f}) mm, range=±{:.1f} mm, "
+            "stride={:.1f} mm → {} positions",
+            x_center, y_center, range, stride, grid.size());
+        int total_positions = static_cast<int>(grid.size());
+
+        MotionControl motion_control(recorder_config);
+
+        while (!grid.empty()) {
+            if (interrupt_requested) {
+                spdlog::info("Interrupt requested, stopping scan");
+                break;
+            }
+
+            auto [target_x, target_y] = grid.front();
+            grid.pop();
+            ++position_count;
+
+            spdlog::info(
+                "Position {}/{}: moving to ({:.2f}, {:.2f}) mm",
+                position_count, total_positions, target_x, target_y);
+
+            // Move stage (non-blocking)
+            try {
+                motion_control.move_absolute(
+                    x_axis, target_x, false, motion_velocity);
+                motion_control.move_absolute(
+                    y_axis, target_y, false, motion_velocity);
+            } catch (const std::exception &e) {
+                spdlog::error(
+                    "Stage move failed for ({:.2f}, {:.2f}): {}",
+                    target_x, target_y, e.what());
+                shutdown();
+                return;
+            }
+
+            // Wait until both axes are idle
+            while (!motion_control.check_if_idle(x_axis) ||
+                   !motion_control.check_if_idle(y_axis)) {
+                show_previews(10);
+            }
+
+            capture_position(target_x, target_y);
+        }
+    }
     spdlog::info("Scan complete ({} positions)", position_count);
 
     // ------------------------------------------------------------------
     // Cleanup
     // ------------------------------------------------------------------
+    cv::destroyAllWindows();
     shutdown();
 }
 
@@ -358,6 +459,7 @@ int main(int argc, char **argv) {
 
     std::string profile_dir_str = "~/Spotlight/default/";
     spdlog::level::level_enum log_level = spdlog::level::info;
+    bool manual_stage = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -368,6 +470,8 @@ int main(int argc, char **argv) {
                 << " [OPTIONS]\n"
                 << "  -p, --profile-dir PATH  Profile directory "
                    "(default: ~/Spotlight/default/)\n"
+                << "  -m, --manual-stage      Move the stage by hand; press "
+                   "Enter to capture each position\n"
                 << "  -v, --verbose           Debug-level logging\n"
                 << "  --verbosity LEVEL       "
                    "trace/debug/info/warn/error/critical/off\n";
@@ -375,6 +479,8 @@ int main(int argc, char **argv) {
             return 0;
         } else if ((arg == "-p" || arg == "--profile-dir") && i + 1 < argc) {
             profile_dir_str = argv[++i];
+        } else if (arg == "-m" || arg == "--manual-stage") {
+            manual_stage = true;
         } else if (arg == "-v" || arg == "--verbose") {
             log_level = spdlog::level::debug;
         } else if (arg == "--verbosity" && i + 1 < argc) {
@@ -399,7 +505,7 @@ int main(int argc, char **argv) {
 
     spdlog::set_level(log_level);
     std::filesystem::path profile_dir(expand_path(profile_dir_str));
-    run_charuco_homography_scan(profile_dir);
+    run_charuco_homography_scan(profile_dir, manual_stage);
     spdlog::info("Homography scan complete");
 
     return 0;

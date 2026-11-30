@@ -139,4 +139,4 @@ OpenCV, and fitted per-camera. The current pipeline uses:
 - per-burst MAD filtering to exploit the repeated measurements per tag;
 - a DataMatrix checksum to guard against mismatched boards;
 - a single behavior-camera model (the muscle camera is aligned via a separate
-  [camera homography](camera_homography.md) step, *TODO*).
+  [camera homography](camera_homography.md) step).
