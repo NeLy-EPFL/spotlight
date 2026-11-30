@@ -65,8 +65,13 @@ muscle_camera:
 motion_control:
   motion_stage_device_manufacturer: "Zaber Technologies Inc."
   motion_stage_device_description: "X-MCC2"
-  stage_serial_no_x_axis: 133838
-  stage_serial_no_y_axis: 122390
+  stage_serial_no_x_axis: 122390
+  stage_serial_no_y_axis: 133838
+  # Direction of each stage relative to the arena: stage_pos = sign * arena_pos
+  # + offset (+1 or -1). Used by run-arena-registration-scan to drive the stage
+  # to the AprilTags; flip a sign if a stage is remounted in reverse.
+  arena_x_sign: -1
+  arena_y_sign: 1
   length_unit: "mm"
   velocity_unit: "mm/s"
   default_velocity_mm_per_s: 40

@@ -128,10 +128,10 @@ FrameData wait_for_next_frame(
 }
 
 // Per-axis sign between stage and arena coords: stage_pos = sign * arena_pos +
-// offset. The arena is mounted face-down, which mirrors the X axis but leaves
-// Y unchanged.
-constexpr int arena_x_sign = -1;
-constexpr int arena_y_sign = 1;
+// offset. Depends on how the stages are mounted; read from
+// motion_control.arena_{x,y}_sign in the recorder config.
+int arena_x_sign;
+int arena_y_sign;
 
 // Phase 1: live preview with crosshairs; wait for the user to centre the
 // camera on the data matrix and press ENTER. On ENTER, returns true and the
@@ -497,6 +497,10 @@ void run_arena_registration_scan(
         "motion_control", "default_velocity_mm_per_s");
     int settling_frames = recorder_config.get_parameter<int>(
         "motion_control", "apriltag_mapping_settling_frames");
+    arena_x_sign =
+        recorder_config.get_parameter<int>("motion_control", "arena_x_sign");
+    arena_y_sign =
+        recorder_config.get_parameter<int>("motion_control", "arena_y_sign");
 
     auto shutdown = [&]() {
         program_state->to_quit.store(true);
