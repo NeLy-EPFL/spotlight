@@ -246,7 +246,7 @@ def postprocess_recording_data(
     if params.align_fly:
         alignment_metadata_path = processed_dir / "behavior_alignment_transforms.h5"
     muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
-    processed_calcium_frames_dir = processed_dir / f"{prefix}_muscle_images/"
+    processed_calcium_frames_dir = processed_dir / f"{prefix}_calcium_images/"
     processed_fiducial_frames_dir = processed_dir / f"{prefix}_fiducial_images/"
     overlay_samples_dir = processed_dir / f"{prefix}_2camera_overlay_samples/"
     fiducial_overlay_samples_dir = (
