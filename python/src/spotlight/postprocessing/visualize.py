@@ -53,6 +53,7 @@ import pstats
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import cmasher as cmr
@@ -1163,9 +1164,15 @@ def generate_summary_video(
     muscle_meta = muscle_vranges = None
     if with_muscle:
         muscle_meta = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
+        # The green/magenta overlay uses the calcium-fiducial samples' range
+        quantiles = (
+            CALCIUM_FIDUCIAL_VRANGE_QUANTILES
+            if "fiducial" in muscle_h5_paths
+            else CALCIUM_VRANGE_QUANTILES
+        )
         # `muscle_vrange`, if given, applies to the calcium camera only
         muscle_vranges = {
-            camera: _auto_muscle_vrange(path)
+            camera: _display_range(_sampled_h5_frames(path), quantiles)
             for camera, path in muscle_h5_paths.items()
         }
         if muscle_vrange is not None:
@@ -1282,17 +1289,37 @@ def generate_summary_video(
     logger.info(f"Saved {output_path}")
 
 
-def _auto_muscle_vrange(h5_path: Path) -> tuple[int, int]:
-    """Display range (min, max) of a muscle H5 (dataset named after the
-    file): the 50th and 99th percentiles of the nonzero pixels of about 50
-    evenly spaced frames. Zero pixels are the warp's out-of-view border."""
+# Per-frame percentiles for `_display_range`: calcium frames alone (colormap,
+# or on behavior), and calcium and fiducial frames on each other.
+CALCIUM_VRANGE_QUANTILES = (97.0, 99.995)
+CALCIUM_FIDUCIAL_VRANGE_QUANTILES = (2.0, 99.7)
+
+
+def _display_range(
+    frames: Iterable[np.ndarray], quantiles: tuple[float, float]
+) -> tuple[int, int]:
+    """Display range (min, max) of muscle frames: the `quantiles`
+    percentiles of each frame's nonzero pixels (zero is the warp's
+    out-of-view border), then the median of the lower and the 95th
+    percentile of the upper ones across frames."""
+    per_frame = [np.percentile(f[f > 0], quantiles) for f in frames if f.any()]
+    if not per_frame:
+        raise RuntimeError("All sampled muscle frames are empty (all zeros).")
+    per_frame = np.array(per_frame)
+    vmin = np.percentile(per_frame[:, 0], 50)
+    vmax = np.percentile(per_frame[:, 1], 95)
+    return int(vmin), int(vmax)
+
+
+def _sampled_h5_frames(
+    h5_path: Path, sample_rate: float = 0.05
+) -> Iterator[np.ndarray]:
+    """Every `1 / sample_rate`-th frame of a muscle H5 (dataset named after
+    the file), read one at a time."""
     with h5py.File(h5_path, "r") as f:
         dataset = f[h5_path.stem]
-        sample = dataset[:: max(1, len(dataset) // 50)]
-    nonzero = sample[sample > 0]
-    if not nonzero.size:
-        return 0, 65535
-    return int(np.percentile(nonzero, 50)), int(np.percentile(nonzero, 99))
+        for i in range(0, len(dataset), max(1, int(1 / sample_rate))):
+            yield dataset[i]
 
 
 def _to_uint8(image: np.ndarray, vrange: tuple[int, int]) -> np.ndarray:
@@ -1325,8 +1352,10 @@ def generate_muscle_overlay_samples(
     `{output_prefix}_calcium_fiducial_overlay_samples/` (calcium in green,
     fiducial in magenta).
 
-    Each camera uses one display range for all samples (see
-    `_auto_muscle_vrange`), so that brightness is comparable across them.
+    Each overlay uses one display range per camera for all samples (see
+    `_display_range`), so that brightness is comparable across them: on
+    behavior, the calcium range of the summary video; on each other, the
+    calcium and fiducial ranges of the sampled frames.
     `output_prefix` is "aligned" or "fullsize", matching the muscle H5
     files: aligned samples re-derive the behavior crop from the raw frame
     and its saved alignment transform. `raw_behavior_paths` are the raw
@@ -1336,11 +1365,23 @@ def generate_muscle_overlay_samples(
     muscle_meta = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
     rows = np.unique(np.linspace(0, len(muscle_meta) - 1, num_samples).round())
     rows = rows.astype(int).tolist()
-    muscle = {}
+    frames = {}
     for camera, path in muscle_h5_paths.items():
         with h5py.File(path, "r") as f:
-            frames = f[path.stem][rows]
-        muscle[camera] = _to_uint8(frames, _auto_muscle_vrange(path))
+            frames[camera] = f[path.stem][rows]
+    calcium_on_behavior = _to_uint8(
+        frames["calcium"],
+        _display_range(
+            _sampled_h5_frames(muscle_h5_paths["calcium"]), CALCIUM_VRANGE_QUANTILES
+        ),
+    )
+    muscle = {
+        camera: _to_uint8(
+            camera_frames,
+            _display_range(camera_frames, CALCIUM_FIDUCIAL_VRANGE_QUANTILES),
+        )
+        for camera, camera_frames in frames.items()
+    }
 
     transform_matrices = None
     if output_prefix == "aligned":
@@ -1369,11 +1410,11 @@ def generate_muscle_overlay_samples(
             behavior = cv2.warpAffine(
                 behavior, transform_matrices[behavior_frame_id], (width, height)
             )
-        calcium = muscle["calcium"][slot]
+        calcium = calcium_on_behavior[slot]
         overlay = np.stack([np.zeros_like(calcium), calcium, behavior], axis=-1)
         cv2.imwrite(str(behavior_dir / filename), overlay, encode_params)
         if "fiducial" in muscle:
-            overlay = _muscle_overlay(calcium, muscle["fiducial"][slot])
+            overlay = _muscle_overlay(muscle["calcium"][slot], muscle["fiducial"][slot])
             cv2.imwrite(str(fiducial_dir / filename), overlay, encode_params)
     logger.info(
         f"Saved {len(rows)} muscle overlay samples to "
