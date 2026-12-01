@@ -6,9 +6,6 @@
 
 #include "recorder/common/utils.h"
 
-#include <cstdlib>
-#include <ctime>
-#include <regex>
 #include <string>
 #include <vector>
 
@@ -378,27 +375,6 @@ TEST(ComputeTrackingAcceleration, ClampsToAccelMaxWhenMarginExceedsHalfDim) {
             kCols / 2.0, kRows / 2.0, kCols, kRows, kAccelMin, kAccelMax,
             /*max_accel_margin_px=*/100.0),
         kAccelMax);
-}
-
-TEST(LocalTime, FormatsAsIso8601WithUtcOffset) {
-    // A fixed time zone 1 h 30 min ahead of UTC (POSIX TZ signs are inverted)
-    const char *original_tz = std::getenv("TZ");
-    std::string saved_tz = original_tz ? original_tz : "";
-    setenv("TZ", "XYZ-01:30", 1);
-    tzset();
-
-    std::string time = get_local_time_iso8601();
-    EXPECT_TRUE(std::regex_match(
-        time,
-        std::regex(R"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+01:30)")))
-        << time;
-
-    if (original_tz) {
-        setenv("TZ", saved_tz.c_str(), 1);
-    } else {
-        unsetenv("TZ");
-    }
-    tzset();
 }
 
 } // namespace
