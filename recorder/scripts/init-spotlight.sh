@@ -48,7 +48,7 @@ DEFAULT_ARENA="$ARENAS_BASEDIR/arena146x146"
 # RECORDER_BIN_PATH. "fit-arena-registration" is checked separately below,
 # since it's a separately-installed Python tool expected to be on PATH
 # (e.g. installed into the venv) rather than in RECORDER_BIN_PATH.
-REQUIRED_BINARIES=(align-cameras run-arena-registration-scan run-spotlight reset-camera)
+REQUIRED_BINARIES=(align-cameras run-arena-registration-scan run-spotlight reset-camera reset-stages)
 
 # --- This script requires zsh ---
 if [[ -z ${ZSH_VERSION:-} ]]; then
@@ -183,6 +183,7 @@ EOF
     alias run-arena-registration-scan="$RECORDER_BIN_PATH/run-arena-registration-scan -p $profile_dir -a $arena_dir"
     alias run-spotlight="$RECORDER_BIN_PATH/run-spotlight -p $profile_dir -a $arena_dir"
     alias reset-camera="$RECORDER_BIN_PATH/reset-camera"
+    alias reset-stages="$RECORDER_BIN_PATH/reset-stages -p $profile_dir"
     alias fit-arena-registration="fit-arena-registration -a $arena_dir"
     
     cowsay -W80 -f "$COWFILE" << EOT
@@ -198,6 +199,8 @@ fit-arena-registration
 run-spotlight
 
 reset-camera
+
+reset-stages
 EOT
 }
 

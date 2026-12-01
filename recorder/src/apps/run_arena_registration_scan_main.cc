@@ -127,11 +127,15 @@ FrameData wait_for_next_frame(
     return frame;
 }
 
-// Per-axis sign between stage and arena coords: stage_pos = sign * arena_pos +
-// offset. The arena is mounted face-down, which mirrors the X axis but leaves
-// Y unchanged.
-constexpr int arena_x_sign = -1;
-constexpr int arena_y_sign = 1;
+// Mapping from arena to stage coordinates, per axis: stage_pos = sign *
+// arena_pos + offset. The signs depend on how the stages are mounted (see
+// motion_control.arena_{x,y}_sign in the recorder config).
+struct ArenaToStageMapping {
+    int x_sign;
+    int y_sign;
+    double x_offset;
+    double y_offset;
+};
 
 // Phase 1: live preview with crosshairs; wait for the user to centre the
 // camera on the data matrix and press ENTER. On ENTER, returns true and the
@@ -239,14 +243,14 @@ ChecksumResult decode_and_verify_checksum(
     return ChecksumResult::success;
 }
 
-// Phase 4: compute the offset mapping arena coords to stage coords, from the
-// current stage position (centered on the data matrix) and the known data
-// matrix center in arena coords.
-void compute_stage_to_arena_offset(
+// Phase 4: compute the mapping from arena coords to stage coords, from the
+// axis signs, the current stage position (centered on the data matrix), and the
+// known data matrix center in arena coords.
+ArenaToStageMapping compute_arena_to_stage_mapping(
     MotionControl &motion_control,
     const YAML::Node &metadata,
-    double &offset_x_out,
-    double &offset_y_out) {
+    int x_sign,
+    int y_sign) {
     double current_x = motion_control.get_position(x_axis);
     double current_y = motion_control.get_position(y_axis);
     spdlog::info(
@@ -258,24 +262,28 @@ void compute_stage_to_arena_offset(
         metadata["datamatrix_pos"]["center"].as<std::vector<double>>();
     double dm_center_x = dm_center_vec[0];
     double dm_center_y = dm_center_vec[1];
-    offset_x_out = current_x - arena_x_sign * dm_center_x;
-    offset_y_out = current_y - arena_y_sign * dm_center_y;
+    ArenaToStageMapping mapping{
+        .x_sign = x_sign,
+        .y_sign = y_sign,
+        .x_offset = current_x - x_sign * dm_center_x,
+        .y_offset = current_y - y_sign * dm_center_y};
     spdlog::info(
         "Data matrix center in arena coords: ({:.4f}, {:.4f})",
         dm_center_x,
         dm_center_y);
     spdlog::info(
         "Axis signs (arena -> stage): x_sign={}, y_sign={}",
-        arena_x_sign,
-        arena_y_sign);
+        mapping.x_sign,
+        mapping.y_sign);
     spdlog::info(
         "Offset (arena -> stage): ({:.4f}, {:.4f})",
-        offset_x_out,
-        offset_y_out);
+        mapping.x_offset,
+        mapping.y_offset);
     spdlog::info(
         "Arena origin (0,0) maps to stage position ({:.4f}, {:.4f})",
-        offset_x_out,
-        offset_y_out);
+        mapping.x_offset,
+        mapping.y_offset);
+    return mapping;
 }
 
 // Live preview overlay during the apriltag visit; red dot = shutter.
@@ -316,8 +324,7 @@ void show_apriltag_status(int tag_id, bool shutter) {
 void scan_all_apriltags(
     MotionControl &motion_control,
     const YAML::Node &metadata,
-    double offset_x,
-    double offset_y,
+    const ArenaToStageMapping &mapping,
     double motion_velocity,
     int settling_frames,
     const std::filesystem::path &arena_dir,
@@ -344,8 +351,8 @@ void scan_all_apriltags(
             break;
         }
         auto tag_center = tag_node["center"].as<std::vector<double>>();
-        double target_x = arena_x_sign * tag_center[0] + offset_x;
-        double target_y = arena_y_sign * tag_center[1] + offset_y;
+        double target_x = mapping.x_sign * tag_center[0] + mapping.x_offset;
+        double target_y = mapping.y_sign * tag_center[1] + mapping.y_offset;
 
         spdlog::info(
             "AprilTag {}: arena ({:.4f}, {:.4f}) -> stage ({:.4f}, {:.4f})",
@@ -497,6 +504,10 @@ void run_arena_registration_scan(
         "motion_control", "default_velocity_mm_per_s");
     int settling_frames = recorder_config.get_parameter<int>(
         "motion_control", "apriltag_mapping_settling_frames");
+    int arena_x_sign =
+        recorder_config.get_parameter<int>("motion_control", "arena_x_sign");
+    int arena_y_sign =
+        recorder_config.get_parameter<int>("motion_control", "arena_y_sign");
 
     auto shutdown = [&]() {
         program_state->to_quit.store(true);
@@ -541,10 +552,10 @@ void run_arena_registration_scan(
     }
 
     // -------------------------------------------------------------------
-    // Phase 4: Calculate stage-to-arena offset
+    // Phase 4: Calculate arena-to-stage mapping
     // -------------------------------------------------------------------
-    double offset_x, offset_y;
-    compute_stage_to_arena_offset(motion_control, metadata, offset_x, offset_y);
+    ArenaToStageMapping mapping = compute_arena_to_stage_mapping(
+        motion_control, metadata, arena_x_sign, arena_y_sign);
 
     // -------------------------------------------------------------------
     // Phase 5: Visit each AprilTag, acquire 10 frames, save images + CSV
@@ -552,8 +563,7 @@ void run_arena_registration_scan(
     scan_all_apriltags(
         motion_control,
         metadata,
-        offset_x,
-        offset_y,
+        mapping,
         motion_velocity,
         settling_frames,
         arena_dir,

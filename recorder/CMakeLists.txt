@@ -23,7 +23,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
     # Default to a Debug build when the user does not pass
     # -DCMAKE_BUILD_TYPE=... (only meaningful for single-config generators
-    # like Makefiles/Ninja).
+    # like Makefiles/Ninja). Debug is also used for experiments: profiling
+    # showed no speedup from Release, since the hot paths (image encoding,
+    # previews) run in the prebuilt OpenCV/libjpeg/libtiff/Qt libraries.
     if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
         set(CMAKE_BUILD_TYPE Debug CACHE STRING
             "Build type (Debug, Release, RelWithDebInfo, MinSizeRel)" FORCE)
@@ -56,7 +58,10 @@ set(RECORDER_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 # --- External dependencies ---------------------------------------------------
 find_package(Qt6 REQUIRED COMPONENTS Widgets SerialPort)
-find_package(OpenCV REQUIRED)
+# OpenCV >= 4.10, i.e. Ubuntu's libopencv-dev (maintained with the system's
+# libjpeg-turbo / libtiff). Older installs (e.g. a self-built 4.8 in
+# /usr/local) are skipped in favor of a compatible one.
+find_package(OpenCV 4.10 REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp QUIET)
 
@@ -99,8 +104,7 @@ set(PCO_CAMERA_SOURCES
     ${PCO_CAMERA_DIR}/cameraexception.cpp
     ${PCO_CAMERA_DIR}/image.cpp
     ${PCO_CAMERA_DIR}/camera.cpp
-    ${PCO_CAMERA_DIR}/xcite.cpp
-    ${PCO_CAMERA_DIR}/stdafx.cpp)
+    ${PCO_CAMERA_DIR}/xcite.cpp)
 
 # --- Shared source groups ----------------------------------------------------
 set(COMMON_SOURCES
@@ -108,6 +112,7 @@ set(COMMON_SOURCES
     src/common/calibration.cc
     src/common/cli.cc
     src/common/muscle_recording.cc
+    src/common/recorder.cc
     src/common/recorder_config.cc
     src/common/loop_monitors.cc
     src/common/tracking_control.cc
@@ -154,6 +159,7 @@ add_executable(run-spotlight
     # header lives under include/, not next to gui.cc, so AUTOMOC's
     # same-directory header discovery misses it.
     include/recorder/apps/gui.h
+    src/common/gui_widgets.cc
     src/apps/run_spotlight_main.cc)
 target_include_directories(run-spotlight PRIVATE ${RECORDER_INCLUDE_DIR})
 target_link_libraries(run-spotlight pthread rt dl)
@@ -165,28 +171,84 @@ target_link_libraries(run-spotlight yaml-cpp)
 target_link_libraries(run-spotlight comm_protocol)
 set_target_properties(run-spotlight PROPERTIES AUTOMOC ON)
 
-# --- align-cameras -----------------------------------------------------------
-# Camera and excitation-beam alignment tool.
-add_executable(align-cameras
-    src/apps/align_cameras_main.cc
+# --- run-spotlight-headless --------------------------------------------------
+# run-spotlight without the GUI (same Recorder), for automated testing and
+# performance analysis.
+add_executable(run-spotlight-headless
+    ${PERIPHERAL_SOURCES}
+    ${COMMON_SOURCES}
     src/apps/shared_memory_utils.cc
-    src/peripherals/behavior_camera.cc
-    src/peripherals/muscle_camera.cc
-    src/peripherals/arduino_communication.cc
+    src/apps/run_spotlight_headless_main.cc)
+target_include_directories(run-spotlight-headless PRIVATE ${RECORDER_INCLUDE_DIR})
+target_link_libraries(run-spotlight-headless pthread rt dl)
+target_link_libraries(run-spotlight-headless Qt6::SerialPort)
+target_link_libraries(run-spotlight-headless ${OpenCV_LIBS})
+target_link_libraries(run-spotlight-headless ${ZABER_MOTION_LIB})
+target_link_libraries(run-spotlight-headless spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
+target_link_libraries(run-spotlight-headless yaml-cpp)
+target_link_libraries(run-spotlight-headless comm_protocol)
+
+# --- Camera programs ---------------------------------------------------------
+# Programs that stream the three cameras outside run-spotlight through
+# CameraSession (see camera_session.h). add_camera_program(name sources...)
+# builds one from its own sources plus the shared ones.
+set(CAMERA_SESSION_SOURCES
+    src/apps/shared_memory_utils.cc
     src/common/behavior_recording.cc
+    src/common/camera_session.cc
+    src/common/cli.cc
+    src/common/loop_monitors.cc
     src/common/muscle_recording.cc
     src/common/recorder_config.cc
-    src/common/loop_monitors.cc
     src/common/utils.cc
-    src/common/cli.cc)
-target_include_directories(align-cameras PRIVATE ${RECORDER_INCLUDE_DIR})
-target_link_libraries(align-cameras PRIVATE pthread rt dl)
-target_link_libraries(align-cameras PRIVATE Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(align-cameras PRIVATE ${OpenCV_LIBS})
-target_link_libraries(align-cameras PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
-target_link_libraries(align-cameras PRIVATE yaml-cpp)
-target_link_libraries(align-cameras PRIVATE comm_protocol)
+    src/peripherals/arduino_communication.cc
+    src/peripherals/behavior_camera.cc
+    src/peripherals/muscle_camera.cc)
+
+function(add_camera_program name)
+    add_executable(${name} ${ARGN} ${CAMERA_SESSION_SOURCES})
+    target_include_directories(${name} PRIVATE ${RECORDER_INCLUDE_DIR})
+    target_link_libraries(${name} PRIVATE
+        pthread rt dl
+        Qt6::Widgets Qt6::SerialPort
+        ${OpenCV_LIBS}
+        spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>
+        yaml-cpp
+        comm_protocol)
+endfunction()
+
+# Camera and excitation-beam alignment tool.
+add_camera_program(align-cameras
+    src/apps/align_cameras_main.cc
+    src/common/gui_widgets.cc)
 set_target_properties(align-cameras PROPERTIES AUTOMOC ON)
+
+# Live view of the three cameras, each in its own window.
+add_camera_program(view-cameras
+    src/apps/view_cameras_main.cc
+    src/common/gui_widgets.cc)
+
+# Grid scan that captures behavior, calcium, and fiducial images for
+# homography fitting.
+add_camera_program(run-charuco-homography-scan
+    src/apps/run_charuco_homography_scan_main.cc
+    src/peripherals/motion_control.cc)
+target_link_libraries(run-charuco-homography-scan PRIVATE ${ZABER_MOTION_LIB})
+
+# --- reset-stages ------------------------------------------------------------
+# Homes both motion stages, then moves them to the middle of their range.
+add_executable(reset-stages
+    src/apps/reset_stages_main.cc
+    src/peripherals/motion_control.cc
+    src/common/cli.cc
+    src/common/recorder_config.cc
+    src/common/utils.cc)
+target_include_directories(reset-stages PRIVATE ${RECORDER_INCLUDE_DIR})
+target_link_libraries(reset-stages PRIVATE Qt6::SerialPort)
+target_link_libraries(reset-stages PRIVATE ${OpenCV_LIBS})
+target_link_libraries(reset-stages PRIVATE ${ZABER_MOTION_LIB})
+target_link_libraries(reset-stages PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
+target_link_libraries(reset-stages PRIVATE yaml-cpp)
 
 # --- run-arena-registration-scan ---------------------------------------------
 # Automated mapping-board scan over the translation-stage positions.
@@ -210,30 +272,6 @@ target_link_libraries(run-arena-registration-scan spdlog::spdlog $<$<BOOL:${MING
 target_link_libraries(run-arena-registration-scan yaml-cpp)
 target_link_libraries(run-arena-registration-scan ${DMTX_LIB})
 target_link_libraries(run-arena-registration-scan comm_protocol)
-
-# --- run-charuco-homography-scan ---------------------------------------------
-# Grid scan that captures paired behavior+muscle images for homography fitting.
-add_executable(run-charuco-homography-scan
-    src/apps/run_charuco_homography_scan_main.cc
-    src/apps/shared_memory_utils.cc
-    src/peripherals/behavior_camera.cc
-    src/peripherals/muscle_camera.cc
-    src/peripherals/motion_control.cc
-    src/peripherals/arduino_communication.cc
-    src/common/cli.cc
-    src/common/recorder_config.cc
-    src/common/behavior_recording.cc
-    src/common/muscle_recording.cc
-    src/common/loop_monitors.cc
-    src/common/utils.cc)
-target_include_directories(run-charuco-homography-scan PRIVATE ${RECORDER_INCLUDE_DIR})
-target_link_libraries(run-charuco-homography-scan PRIVATE pthread rt dl)
-target_link_libraries(run-charuco-homography-scan PRIVATE Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(run-charuco-homography-scan PRIVATE ${OpenCV_LIBS})
-target_link_libraries(run-charuco-homography-scan PRIVATE ${ZABER_MOTION_LIB})
-target_link_libraries(run-charuco-homography-scan PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
-target_link_libraries(run-charuco-homography-scan PRIVATE yaml-cpp)
-target_link_libraries(run-charuco-homography-scan PRIVATE comm_protocol)
 
 # --- Unit tests --------------------------------------------------------------
 # Two test executables (see tests/CMakeLists.txt):
@@ -267,7 +305,10 @@ install(
     TARGETS
         pco-camera-server
         run-spotlight
+        run-spotlight-headless
         align-cameras
+        view-cameras
+        reset-stages
         run-arena-registration-scan
         run-charuco-homography-scan
     RUNTIME DESTINATION

@@ -1,8 +1,9 @@
 #pragma once
 
-// Declares run_charuco_homography_scan(profile_dir), which performs a grid
-// scan over a small stage region to collect paired behavior+muscle images for
-// homography fitting.
+// Declares run_charuco_homography_scan(profile_dir, manual_stage), which
+// collects paired behavior+calcium+fiducial images for homography fitting,
+// either with a motorized grid scan over a small stage region or, with
+// manual_stage, at positions the user sets by moving the stage by hand.
 //
 // Workflow
 // --------
@@ -12,12 +13,22 @@
 //    [homography] scan_x_center_mm, scan_y_center_mm, scan_range_mm, and
 //    scan_stride_mm in recorder_config.yaml.
 // 3. At each position the stage is allowed to settle (200 ms sleep +
-//    configurable settling frames), then 10 frame pairs are captured.
+//    configurable settling frames), then 10 frame triplets (behavior,
+//    calcium, fiducial) are captured.
+//    In manual mode (-m), the stage is not driven: the user moves it by hand
+//    and presses Enter in a camera window to capture each position (q or ESC
+//    to finish). The file name then carries the position index as x and 0 as
+//    y, so fit_homography.py can still group frames by position.
+//    Each camera's live view is shown in its own window throughout.
 // 4. Images are saved to:
 //      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
 //          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
-//      <profile_dir>/calibration/charuco_homography_scan/muscle_camera/
+//      <profile_dir>/calibration/charuco_homography_scan/calcium_camera/
 //          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
+//      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
+//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
+//    and the muscle camera ROIs used to:
+//      <profile_dir>/calibration/charuco_homography_scan/muscle_camera_roi.yaml
 //
 // After the scan, run `fit_homography.py --profile-dir <profile_dir>` to fit
 // the homography model.
@@ -38,4 +49,5 @@
 #include "recorder/peripherals/motion_control.h"
 #include "recorder/peripherals/muscle_camera.h"
 
-void run_charuco_homography_scan(const std::filesystem::path &profile_dir);
+void run_charuco_homography_scan(
+    const std::filesystem::path &profile_dir, bool manual_stage);

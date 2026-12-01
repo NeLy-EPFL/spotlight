@@ -35,7 +35,15 @@ TEST(BehaviorCameraHardwareTest, InitConfigureDestroyBehaviorCamera) {
         roi_width, roi_height, full_frame_width, full_frame_height);
 
     // Construction configures the grabber and sets the camera-ready flag.
-    BehaviorCamera camera(roi_width, roi_height, x_offset, y_offset, io_line);
+    BehaviorCamera camera(
+        roi_width,
+        roi_height,
+        x_offset,
+        y_offset,
+        io_line,
+        config.get_parameter<bool>("behavior_camera", "rotate_180"),
+        config.get_parameter<int>("behavior_camera", "analog_base_gain_db"),
+        get_behavior_camera_digital_gain(config));
     EXPECT_TRUE(camera.is_ready());
 
     // start() arms the grabber for frame acquisition.

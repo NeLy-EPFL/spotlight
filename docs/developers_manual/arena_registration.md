@@ -84,7 +84,11 @@ Registration establishes two mappings for the behavior camera:
    - decodes the DataMatrix to verify the correct board is mounted (checksum must
      match `metadata.yaml`);
    - computes the stage-to-arena offset from the stage position when the camera is
-     centered on the DataMatrix;
+     centered on the DataMatrix, assuming $x_t = s_x x_p + o_x$ and
+     $y_t = s_y y_p + o_y$. The signs $s_x, s_y = \pm 1$ depend on how the stages
+     are mounted and are set by `motion_control.arena_x_sign` and `arena_y_sign` in
+     the recorder config. If the scan drives away from the AprilTags, flip the sign
+     of the wrong axis. The fit (step 6) does not use these signs;
    - moves the stage to each AprilTag center, acquires 10 consecutive frames, and
      records the stage position. Output: `mapping_scan/apriltag<id>_img<i>.jpg` and
      `apriltag_stage_positions.csv`.
@@ -133,4 +137,4 @@ OpenCV, and fitted per-camera. The current pipeline uses:
 - per-burst MAD filtering to exploit the repeated measurements per tag;
 - a DataMatrix checksum to guard against mismatched boards;
 - a single behavior-camera model (the muscle camera is aligned via a separate
-  [camera homography](camera_homography.md) step, *TODO*).
+  [camera homography](camera_homography.md) step).

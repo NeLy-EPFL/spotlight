@@ -12,6 +12,14 @@ RecorderConfig::RecorderConfig(const std::string &yaml_path)
     }
 }
 
+bool RecorderConfig::has_parameter(
+    const std::string &section, const std::string &parameter) const {
+    if (!is_defined) {
+        throw std::runtime_error("Parameters are not loaded yet.");
+    }
+    return parameters_[section] && parameters_[section][parameter];
+}
+
 void RecorderConfig::save_to_file(const std::string &yaml_path) const {
     if (!is_defined) {
         throw std::runtime_error("Parameters are not defined.");
