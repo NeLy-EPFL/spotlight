@@ -406,6 +406,7 @@ def _validate_inputs(recording_dir: Path, params: PostprocessingParams) -> None:
             params.muscle.mode in ("on", "auto")
             and (recording_dir / "muscle_images").is_dir()
         ):
+            required_metadata.append("muscle_camera_roi.yaml")
             if params.muscle.homography_path == "native":
                 required_metadata.append("homography_parameters.yaml")
         for name in required_metadata:
@@ -600,6 +601,7 @@ def _run_pipeline(
                 experiment_parameters_path=metadata_dir / "experiment_parameters.yaml",
                 behavior_frames_metadata_path=behavior_frames_metadata_path,
                 homography_path=homography_path,
+                muscle_camera_roi_path=metadata_dir / "muscle_camera_roi.yaml",
                 output_dim=output_dim,
                 missing_muscle_frames_tolerance=params.muscle.max_missing_frames,
                 num_orphan_muscle_frames=(

@@ -2,6 +2,11 @@
 camera's coordinate system and apply the same fly-alignment transforms used
 for the behavior channel.
 
+Each muscle frame is a pair of TIFFs, `muscle_frame_{id:09d}_calcium.tif` and
+`muscle_frame_{id:09d}_fiducial.tif`, sharing one timing CSV
+(`muscle_frame_{id:09d}.csv`, one row per camera). Frame selection and timing
+use the calcium camera.
+
 Spatial mapping uses a pre-computed homography (homography_parameters.yaml,
 produced by the ChArUco homography scan/fit) rather than the legacy
 spotlight.calibration stage-position mappers.
@@ -45,8 +50,8 @@ class MuscleBehaviorMapping:
     to know which raw muscle frames belong to a given behavior-frame chunk,
     without touching any image pixels."""
 
-    muscle_image_paths: list[Path]
-    """Raw muscle TIFF paths, one per kept (post-orphan-skip) muscle frame,
+    calcium_image_paths: list[Path]
+    """Raw calcium TIFF paths, one per kept (post-orphan-skip) muscle frame,
     in muscle-frame order."""
     corresponding_behavior_frame_id: np.ndarray
     """`(n_muscle_frames,)`, drop-aware behavior frame id for each kept
@@ -126,6 +131,31 @@ def get_behavior_muscle_sync_ratio(
     )
 
 
+def _warn_if_rois_differ(
+    homography_mapper: HomographyMapper, muscle_camera_roi_path: Path
+) -> None:
+    """Warn if the recording's muscle camera ROIs differ from the ones the
+    homography was fitted with, in which case the homography does not apply."""
+    logger = logging.getLogger(__name__)
+    calibration_rois = homography_mapper.metadata.get("muscle_camera_roi")
+    if calibration_rois is None:
+        logger.warning(
+            "The homography calibration does not record the muscle camera ROIs it "
+            "was fitted with (it predates this check). Make sure the ROIs have not "
+            "changed since the calibration."
+        )
+        return
+    with open(muscle_camera_roi_path) as f:
+        recording_rois = yaml.safe_load(f)
+    if recording_rois != calibration_rois:
+        logger.warning(
+            f"The muscle camera ROIs of this recording ({muscle_camera_roi_path}) "
+            "differ from the ones the homography was fitted with. The muscle frames "
+            "will be misaligned: rerun the homography scan and fit, and pass the new "
+            "calibration with --muscle.homography-path."
+        )
+
+
 def _get_stage_pos_df_at_muscle_frames(
     interpolated_stage_pos_path: Path,
     behavior_muscle_sync_ratio: int,
@@ -156,6 +186,17 @@ def _diff_spatial_autocorrelation(prev_frame: np.ndarray, frame: np.ndarray) -> 
     return 0.5 * (horizontal + vertical) / denom
 
 
+def _find_calcium_frames(raw_muscle_images_dir: Path) -> dict[int, Path]:
+    """Map frame ID to path for every `muscle_frame_{id}_calcium.tif`."""
+    paths_by_id = {}
+    for path in raw_muscle_images_dir.glob("*_calcium.tif"):
+        try:
+            paths_by_id[int(path.stem.split("_")[-2])] = path
+        except ValueError:
+            logging.warning(f"Could not parse frame index from {path.name}. Skipping.")
+    return paths_by_id
+
+
 def _count_leading_orphan_muscle_frames(
     raw_muscle_images_dir: Path,
     *,
@@ -163,12 +204,7 @@ def _count_leading_orphan_muscle_frames(
     num_frames_to_scan: int = 50,
 ) -> int:
     logger = logging.getLogger(__name__)
-    paths_by_id = {}
-    for path in raw_muscle_images_dir.glob("*.tif"):
-        try:
-            paths_by_id[int(path.stem.split("_")[-1])] = path
-        except ValueError:
-            continue
+    paths_by_id = _find_calcium_frames(raw_muscle_images_dir)
     sorted_ids = sorted(paths_by_id)[:num_frames_to_scan]
     if len(sorted_ids) < 2:
         return 0
@@ -195,8 +231,42 @@ def _count_leading_orphan_muscle_frames(
 
 
 def _detect_dropped_muscle_frames(
-    acquired_time_us, *, gap_threshold: float = 1.5, persistence_window: int = 12
+    acquired_time_us,
+    behavior_group_acquired_time_us,
+    *,
+    gap_threshold: float = 1.5,
+    persistence_window: int = 12,
 ):
+    """Locate muscle exposures dropped mid-recording from the frames' own
+    timestamps.
+
+    A dropped exposure leaves the saved frame IDs contiguous but adds a ~2x
+    inter-frame gap and shifts every later frame by one period, permanently.
+    A gap counts as a drop only if this elapsed-time surplus persists and is
+    close to an integer number of periods (timestamp jitter is repaid within a
+    few frames).
+
+    The trigger controller's periodic re-sync of the muscle cameras also leaves
+    a ~2x gap with the same persistent surplus, but loses no frame: the
+    behavior camera is triggered from the muscle camera and pauses with it. A
+    gap is therefore only a drop if the behavior groups show no gap at the same
+    point.
+
+    Args:
+        acquired_time_us: Acquisition timestamps of the kept muscle frames, in
+            capture order.
+        behavior_group_acquired_time_us: Acquisition timestamps of the first
+            behavior frame of each behavior group (frames at multiples of the
+            sync ratio).
+        gap_threshold: An interval above this many nominal periods is a
+            candidate drop.
+        persistence_window: Frames on each side of a candidate gap used to
+            check whether its surplus persists.
+
+    Returns:
+        `(slots, num_dropped)`: `slots[i]` is the behavior group of kept muscle
+        frame `i` (`i` plus the number of drops before it).
+    """
     t = np.asarray(acquired_time_us, dtype=float)
     n = len(t)
     if n < 3:
@@ -206,12 +276,21 @@ def _detect_dropped_muscle_frames(
     if period <= 0:
         return np.arange(n), 0
     excess = t / period - np.arange(n)
+    group_intervals = np.diff(np.asarray(behavior_group_acquired_time_us, dtype=float))
+    group_period = float(np.median(group_intervals))
     w = persistence_window
     num_dropped_before = np.zeros(n, dtype=int)
     running = 0
     for i in range(1, n):
         gap_periods = (t[i] - t[i - 1]) / period
-        if gap_periods > gap_threshold:
+        # Behavior groups i - 1 + running and i + running would hold frames i - 1
+        # and i if nothing was dropped at i; a gap between them too means a re-sync.
+        group = i + running
+        is_resync = (
+            group <= len(group_intervals)
+            and group_intervals[group - 1] / group_period > gap_threshold
+        )
+        if gap_periods > gap_threshold and not is_resync:
             before = np.median(excess[max(0, i - w) : i])
             after = np.median(excess[i : min(n, i + w)])
             shift = after - before
@@ -223,11 +302,12 @@ def _detect_dropped_muscle_frames(
     return slots, int(running)
 
 
-def _read_muscle_frame_times(muscle_image_paths):
+def _read_muscle_frame_times(calcium_image_paths):
     acquired, received = [], []
-    for muscle_path in muscle_image_paths:
-        metadata_path = str(muscle_path).replace(".tif", ".csv")
-        frame_ds = pd.read_csv(metadata_path).iloc[0]
+    for calcium_path in calcium_image_paths:
+        metadata_path = str(calcium_path).replace("_calcium.tif", ".csv")
+        frame_df = pd.read_csv(metadata_path)
+        frame_ds = frame_df[frame_df["camera"] == "calcium"].iloc[0]
         acquired.append(int(frame_ds["acquired_time_us"]))
         received.append(int(frame_ds["received_time_us"]))
     return np.array(acquired, dtype=np.int64), np.array(received, dtype=np.int64)
@@ -239,15 +319,7 @@ def _filter_muscle_frames_by_availability(
     missing_muscle_frames_tolerance: int = 3,
     first_frameid: int = 0,
 ) -> list[Path]:
-    _muscle_paths_by_frameid = {}
-    for path in raw_muscle_images_dir.glob("*.tif"):
-        try:
-            frameid = int(path.stem.split("_")[-1])
-        except ValueError:
-            logging.warning(f"Could not parse frame index from {path.name}. Skipping.")
-            continue
-        _muscle_paths_by_frameid[frameid] = path
-
+    _muscle_paths_by_frameid = _find_calcium_frames(raw_muscle_images_dir)
     last_available_frameid = (
         max(_muscle_paths_by_frameid) if _muscle_paths_by_frameid else first_frameid - 1
     )
@@ -290,6 +362,7 @@ def plan_muscle_behavior_mapping(
     experiment_parameters_path: Path,
     behavior_frames_metadata_path: Path,
     homography_path: Path,
+    muscle_camera_roi_path: Path,
     output_dim: tuple[int, int],
     missing_muscle_frames_tolerance: int = 3,
     num_orphan_muscle_frames: int | None = None,
@@ -306,6 +379,7 @@ def plan_muscle_behavior_mapping(
         behavior_frames_metadata_path, sync_ratio
     )
     homography_mapper = HomographyMapper(homography_path)
+    _warn_if_rois_differ(homography_mapper, muscle_camera_roi_path)
 
     if num_orphan_muscle_frames is not None:
         first_muscle_frameid = num_orphan_muscle_frames
@@ -318,16 +392,19 @@ def plan_muscle_behavior_mapping(
                 f"Detected {first_muscle_frameid} leading orphan muscle frame(s)"
             )
 
-    muscle_image_paths = _filter_muscle_frames_by_availability(
+    calcium_image_paths = _filter_muscle_frames_by_availability(
         raw_muscle_images_dir,
         stage_pos_df_at_muscle_frames,
         missing_muscle_frames_tolerance,
         first_frameid=first_muscle_frameid,
     )
     muscle_acquired_time_us, muscle_received_time_us = _read_muscle_frame_times(
-        muscle_image_paths
+        calcium_image_paths
     )
-    slots, num_dropped = _detect_dropped_muscle_frames(muscle_acquired_time_us)
+    slots, num_dropped = _detect_dropped_muscle_frames(
+        muscle_acquired_time_us,
+        stage_pos_df_at_muscle_frames["acquired_time_us"].to_numpy(),
+    )
     if num_dropped:
         logger.warning(
             f"Detected {num_dropped} dropped muscle exposure(s) mid-recording."
@@ -335,7 +412,7 @@ def plan_muscle_behavior_mapping(
 
     keep = slots < len(stage_pos_df_at_muscle_frames)
     if not keep.all():
-        muscle_image_paths = [p for p, k in zip(muscle_image_paths, keep) if k]
+        calcium_image_paths = [p for p, k in zip(calcium_image_paths, keep) if k]
         muscle_acquired_time_us = muscle_acquired_time_us[keep]
         muscle_received_time_us = muscle_received_time_us[keep]
         slots = slots[keep]
@@ -343,7 +420,7 @@ def plan_muscle_behavior_mapping(
     behavior_group_df = stage_pos_df_at_muscle_frames.iloc[slots].reset_index(drop=True)
 
     return MuscleBehaviorMapping(
-        muscle_image_paths=muscle_image_paths,
+        calcium_image_paths=calcium_image_paths,
         corresponding_behavior_frame_id=behavior_group_df[
             "behavior_frame_id"
         ].to_numpy(),
@@ -369,7 +446,9 @@ def restrict_mapping_to_frame_range(
     ids = mapping.corresponding_behavior_frame_id
     keep = (ids >= frame_start) & (ids < frame_end)
     return MuscleBehaviorMapping(
-        muscle_image_paths=[p for p, k in zip(mapping.muscle_image_paths, keep) if k],
+        calcium_image_paths=[
+            p for p, k in zip(mapping.calcium_image_paths, keep) if k
+        ],
         corresponding_behavior_frame_id=ids[keep] - frame_start,
         x_pos_mm_interp=mapping.x_pos_mm_interp[keep],
         y_pos_mm_interp=mapping.y_pos_mm_interp[keep],
@@ -428,11 +507,11 @@ def warp_muscle_chunk(
     parallel_mapper = Parallel(n_jobs=num_cpu_workers, backend="loky")
     results = parallel_mapper(
         delayed(warp_single_muscle_frame_to_behavior)(
-            mapping.homography_mapper.H_muscle2beh,
+            mapping.homography_mapper.H_calcium2beh,
             alignment_transforms_by_behavior_frame[
                 int(mapping.corresponding_behavior_frame_id[i])
             ],
-            mapping.muscle_image_paths[i],
+            mapping.calcium_image_paths[i],
             mapping.output_dim,
         )
         for i in idxs
@@ -442,7 +521,7 @@ def warp_muscle_chunk(
 
 def save_muscle_metadata_csv(mapping: MuscleBehaviorMapping, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    n = len(mapping.muscle_image_paths)
+    n = len(mapping.calcium_image_paths)
     pd.DataFrame(
         data={
             "muscle_frame_id": np.arange(n, dtype=np.uint32),
