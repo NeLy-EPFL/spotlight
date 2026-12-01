@@ -20,6 +20,10 @@ namespace fs = std::filesystem;
 
 uint64_t get_current_time_microseconds();
 
+// Current local time of this computer in ISO 8601 format with milliseconds and
+// the UTC offset, e.g. "2026-11-30T14:03:05.123+01:00"
+std::string get_local_time_iso8601();
+
 void reorient_behavior_image(
     const cv::Mat &source_image, cv::Mat &target_image);
 void reorient_muscle_image(const cv::Mat &source_image, cv::Mat &target_image);

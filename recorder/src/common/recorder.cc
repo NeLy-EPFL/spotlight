@@ -506,6 +506,8 @@ void Recorder::write_experiment_parameters(
 
     YAML::Emitter out;
     out << YAML::BeginMap;
+    // Written just before the trigger controller is told to start recording
+    out << YAML::Key << "start_time" << YAML::Value << get_local_time_iso8601();
     out << YAML::Key << "behavior_fps" << YAML::Value << params.behavior_fps;
     out << YAML::Key << "muscle_imaging_enabled" << YAML::Value
         << muscle_imaging_enabled_;
