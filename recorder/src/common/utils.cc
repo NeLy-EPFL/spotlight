@@ -2,11 +2,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 uint64_t get_current_time_microseconds() {
     return std::chrono::duration_cast<std::chrono::microseconds>(
                std::chrono::high_resolution_clock::now().time_since_epoch())
         .count();
+}
+
+std::string get_local_time_iso8601() {
+    namespace chrono = std::chrono;
+    // %Ez writes the UTC offset with a colon ("+01:00"), as ISO 8601 requires
+    return std::format(
+        "{:%FT%T%Ez}",
+        chrono::zoned_time{
+            chrono::current_zone(),
+            chrono::floor<chrono::milliseconds>(chrono::system_clock::now())});
 }
 
 cv::Mat make_pseudo_bgr_image_from_three_frames(

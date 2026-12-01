@@ -5,9 +5,21 @@ BehaviorCamera::BehaviorCamera(
     unsigned int image_height,
     unsigned int x_offset,
     unsigned int y_offset,
-    const std::string &io_line)
+    const std::string &io_line,
+    bool rotate_180,
+    int analog_base_gain_db,
+    double digital_gain)
     : image_width_(image_width), image_height_(image_height),
-      x_offset_(x_offset), y_offset_(y_offset), io_line_(io_line) {
+      x_offset_(x_offset), y_offset_(y_offset), io_line_(io_line),
+      rotate_180_(rotate_180), analog_base_gain_db_(analog_base_gain_db),
+      digital_gain_(digital_gain) {
+    if (analog_base_gain_db != 0 && analog_base_gain_db != 6 &&
+        analog_base_gain_db != 12) {
+        spdlog::critical(
+            "analog_base_gain_db must be 0, 6, or 12, got {}",
+            analog_base_gain_db);
+        throw std::runtime_error("Invalid analog_base_gain_db");
+    }
     spdlog::info("Running GenTL eGrabber discovery...");
     Euresys::EGrabberDiscovery egrabber_discovery(gen_tl_);
     egrabber_discovery.discover();
@@ -38,6 +50,7 @@ void BehaviorCamera::configure() {
     using Euresys::DeviceModule;
     using Euresys::InterfaceModule;
     using Euresys::RemoteModule;
+    using Euresys::StreamModule;
 
     // =======================================================================
     // Base grabber/camera setup, ported one-to-one from etc/euresys_config.js.
@@ -58,6 +71,11 @@ void BehaviorCamera::configure() {
 
     // Negotiate Power-over-CoaXPress so the camera is powered over the link.
     frame_grabber_ptr_->execute<InterfaceModule>("CxpPoCxpAuto");
+
+    // Stop an acquisition left running by a program that exited without
+    // stopping the camera (e.g., a crash): the camera keeps its trigger and
+    // exposure features locked (read-only) until then.
+    frame_grabber_ptr_->execute<RemoteModule>("AcquisitionStop");
 
     // Camera trigger + exposure. ExposureMode has to leave TriggerWidth before
     // the FrameStart trigger can be (re)configured and then be restored to
@@ -90,10 +108,26 @@ void BehaviorCamera::configure() {
     set_string_and_check<InterfaceModule>("LineMode", "Output");
     // Numeric features: set without the strict string read-back check, since
     // they read back in a different textual form (e.g. "2" -> "2.000000").
-    spdlog::info("Setting LineSourceDivisionFactor to 4 and Gain to 2");
+    spdlog::info(
+        "Setting LineSourceDivisionFactor to 4 and Gain to {}", digital_gain_);
     frame_grabber_ptr_->setString<InterfaceModule>(
         "LineSourceDivisionFactor", "4");
-    frame_grabber_ptr_->setString<RemoteModule>("Gain", "2");
+    frame_grabber_ptr_->setString<RemoteModule>(
+        "Gain", fmt::format("{}", digital_gain_));
+
+    // Analog (sensor) base gain; an enum on the JAI camera. Locked while the
+    // camera acquires, hence set after the AcquisitionStop above. It amplifies
+    // the signal before digitization, whereas Gain above scales the digitized
+    // values (skipping gray levels): prefer raising this one.
+    set_string_and_check<RemoteModule>("AnalogBaseGainSelector", "All");
+    set_string_and_check<RemoteModule>(
+        "AnalogBaseGain",
+        fmt::format("AnalogBaseGain{}dB", analog_base_gain_db_));
+
+    // No vertical flip in the grabber (it keeps this setting between runs).
+    // The 180-degree rotation is done in software in wait_for_one_frame(), as
+    // neither this grabber firmware nor the camera implements ReverseX.
+    set_integer_and_check<StreamModule>("ReverseY", 0);
 
     // =======================================================================
     // Sensor ROI from the recorder config (supersedes the script's hard-coded
@@ -185,12 +219,17 @@ FrameData BehaviorCamera::wait_for_one_frame() {
     FrameData frame_data;
     frame_data.acquisition_time = acquisition_time;
     frame_data.received_time = received_time;
-    // Clone: data_ptr points into the grabber buffer owned by `buffer` (a
+    // Copy: data_ptr points into the grabber buffer owned by `buffer` (a
     // ScopedBuffer), which is requeued to the grabber when this function
     // returns. Without a copy the returned image would alias a buffer the
-    // grabber may refill at any time.
-    frame_data.image =
-        cv::Mat(image_height_, image_width_, CV_8UC1, data_ptr).clone();
+    // grabber may refill at any time. Flipping both axes (rotating by 180
+    // degrees) copies too.
+    cv::Mat grabber_image(image_height_, image_width_, CV_8UC1, data_ptr);
+    if (rotate_180_) {
+        cv::flip(grabber_image, frame_data.image, -1);
+    } else {
+        frame_data.image = grabber_image.clone();
+    }
     return frame_data;
 }
 
@@ -238,4 +277,27 @@ std::tuple<int, int> get_centered_offsets(
     int y_offset = round_to_nearest_valid_behavior_cam_dimension(
         (full_frame_height - image_height) / 2);
     return std::make_tuple(x_offset, y_offset);
+}
+
+namespace {
+// Gain of profiles from before behavior_camera.digital_gain existed, when it
+// was hard-coded.
+constexpr double legacy_behavior_camera_digital_gain = 2.0;
+
+double get_legacy_behavior_camera_digital_gain() {
+    spdlog::warn(
+        "behavior_camera.digital_gain is not set in the recorder config; using "
+        "{}, the value used before it was configurable. Add it to the config "
+        "to silence this warning.",
+        legacy_behavior_camera_digital_gain);
+    return legacy_behavior_camera_digital_gain;
+}
+} // namespace
+
+double get_behavior_camera_digital_gain(const RecorderConfig &recorder_config) {
+    if (!recorder_config.has_parameter("behavior_camera", "digital_gain")) {
+        return get_legacy_behavior_camera_digital_gain();
+    }
+    return recorder_config.get_parameter<double>(
+        "behavior_camera", "digital_gain");
 }

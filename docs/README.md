@@ -12,7 +12,7 @@
 ## Developer's manual
 
 - [Installation & compilation](developers_manual/installation_compilation.md)
-    - [Dependencies](developers_manual/dependencies.md))
+    - [Dependencies](developers_manual/dependencies.md)
 - [Unit testing](developers_manual/unit_testing.md)
 - [Data acquisition workflows](developers_manual/data_acquisition.md)
 - [Code architecture](developers_manual/architecture.md)
@@ -20,6 +20,6 @@
 - [Host-to-Arduino communication protocol](developers_manual/serial_comm_protocol.md)
 - Spatial calibration
     - [Arena registration](developers_manual/arena_registration.md) for live tracking
-    - [Camera homography](developers_manual/camera_homography.md) for behavior-to-muscle alignment
+    - [Camera homography](developers_manual/camera_homography.md) for behavior-to-muscle and fiducial-to-calcium alignment
 - [Code style](developers_manual/code_style.md)
 - Instructions for AI agents live separately in [`AGENTS.md`](AGENTS.md).

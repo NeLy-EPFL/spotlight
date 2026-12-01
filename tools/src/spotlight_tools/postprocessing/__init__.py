@@ -15,8 +15,8 @@ stage
     Interpolate stage XY positions at each behavior-frame timestamp.
     Entry point: interp_stage_pos_at_behavior_frames.
 visualize
-    Generate summary video, 2-D pose overlays, muscle-behavior overlay
-    samples, and stage-trajectory plot.
+    Generate summary video, 2-D pose overlays, muscle-behavior and
+    calcium-fiducial overlay samples, and stage-trajectory plot.
 io
     Low-level helpers: find per-frame files, check output path consistency.
 """
@@ -42,5 +42,6 @@ from .visualize import visualize_stage_trajectory as visualize_stage_trajectory
 from .visualize import generate_summary_video as generate_summary_video
 from .visualize import draw_2dpose_on_single_frame as draw_2dpose_on_single_frame
 from .visualize import generate_overlay_samples as generate_overlay_samples
+from .visualize import generate_calcium_fiducial_overlay_samples as generate_calcium_fiducial_overlay_samples
 
 # fmt: on

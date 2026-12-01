@@ -7,11 +7,15 @@ from dataclasses import dataclass
 
 from spotlight_tools.common import load_spotlight_tools_config
 from spotlight_tools.postprocessing.stage import interp_stage_pos_at_behavior_frames
-from spotlight_tools.postprocessing.behavior import decode_and_align_all_behavior_frames
+from spotlight_tools.postprocessing.behavior import (
+    decode_and_align_all_behavior_frames,
+    load_pre_alignment_keypoints,
+)
 from spotlight_tools.postprocessing.muscle import warp_all_muscle_frames_to_behavior
 from spotlight_tools.postprocessing.visualize import (
     generate_summary_video,
     generate_overlay_samples,
+    generate_calcium_fiducial_overlay_samples,
     visualize_stage_trajectory,
 )
 
@@ -45,8 +49,8 @@ class PostprocessingParams:
        correspondence. Note that depending on whether `align_fly` is True, the output
        muscle frames are either full-sized or aligned/cropped.
     4. Generate summary video (showing behavior frames, 2D pose, and optionally muscle
-       frames). If `with_muscle` is True, also generate muscle-upon-behavior overlays
-       for a subset of frames for visual inspection.
+       frames). If `with_muscle` is True, also generate muscle-upon-behavior and
+       calcium-fiducial overlays for a subset of frames for visual inspection.
     """
 
     crop_dim: int = 900
@@ -70,6 +74,12 @@ class PostprocessingParams:
     Useful for iterating on muscle alignment (e.g. tuning `num_orphan_muscle_frames`)
     without re-running the expensive pose-estimation step. Requires those behavior
     outputs to already exist in the processed directory."""
+    
+    reuse_pose_estimation: bool = False
+    """If True, skip SLEAP and reuse the 2D pose (keypoints_xy_pre_alignment) saved in
+    a previous run's behavior_alignment_transforms.h5. Unlike reuse_behavior_alignment,
+    everything else (alignment, behavior video, muscle warping) is recomputed, e.g. to
+    apply a change to the alignment. Requires align_fly and that file to exist."""
     
     homography_path: Path | str | None = None
     """Path to the muscle-to-behavior homography calibration YAML to use for muscle
@@ -114,7 +124,7 @@ class PostprocessingParams:
     automatically based on muscle image statistics."""
     
     num_muscle_samples: int = 100
-    """Number of sample muscle-behavior pairs to generate overlays for."""
+    """Number of sample muscle frames to generate overlays for."""
     
     use_shm: bool = False
     """Whether to use shared memory (/dev/shm) for temporary files. Doing so will avoid
@@ -161,8 +171,8 @@ def postprocess_recording_data(
        correspondence. Note that depending on whether `align_fly` is True, the output
        muscle frames are either full-sized or aligned/cropped.
     4. Generate summary video (showing behavior frames, 2D pose, and optionally muscle
-       frames). If `with_muscle` is True, also generate muscle-upon-behavior overlays
-       for a subset of frames for visual inspection.
+       frames). If `with_muscle` is True, also generate muscle-upon-behavior and
+       calcium-fiducial overlays for a subset of frames for visual inspection.
     
     Args:
         recording_dir: Path to the recording directory created by the Spotlight
@@ -184,12 +194,20 @@ def postprocess_recording_data(
     # Validate recording directory
     recording_dir = Path(recording_dir)
     processed_dir = recording_dir / "processed"
+    if params.reuse_pose_estimation and (
+        params.reuse_behavior_alignment or not params.align_fly
+    ):
+        raise ValueError(
+            "reuse_pose_estimation requires align_fly and cannot be combined with "
+            "reuse_behavior_alignment."
+        )
     # When reusing existing behavior outputs the processed directory is expected to
     # already exist, so the "already exists" guard does not apply.
     if (
         processed_dir.exists()
         and not params.overwrite
         and not params.reuse_behavior_alignment
+        and not params.reuse_pose_estimation
     ):
         logger.error(
             f"Processed directory {processed_dir} already exists. "
@@ -219,28 +237,23 @@ def postprocess_recording_data(
     experiment_parameters_path = metadata_dir / "experiment_parameters.yaml"
     if params.with_muscle:
         raw_muscle_images_dir = recording_dir / "muscle_images/"
-    # Output
+    # Output. Outputs whose frames depend on the fly alignment are prefixed by it;
+    # the muscle outputs are only written with `with_muscle`.
+    prefix = "aligned" if params.align_fly else "fullsize"
     behavior_frames_metadata_path = processed_dir / "behavior_frames_metadata.csv"
     stage_trajectory_viz_path = processed_dir / "stage_trajectory.png"
-    processed_muscle_frames_dir = None
-    muscle_frames_metadata_path = None
-    overlay_samples_dir = None
+    processed_behavior_video_path = processed_dir / f"{prefix}_behavior_video.mkv"
+    summary_video_path = processed_dir / f"{prefix}_summary_video.mp4"
+    alignment_metadata_path = None
     if params.align_fly:
-        processed_behavior_video_path = processed_dir / "aligned_behavior_video.mkv"
         alignment_metadata_path = processed_dir / "behavior_alignment_transforms.h5"
-        summary_video_path = processed_dir / "aligned_summary_video.mp4"
-        if params.with_muscle:
-            processed_muscle_frames_dir = processed_dir / "aligned_muscle_images/"
-            overlay_samples_dir = processed_dir / "aligned_2camera_overlay_samples/"
-    else:
-        processed_behavior_video_path = processed_dir / "fullsize_behavior_video.mkv"
-        alignment_metadata_path = None
-        summary_video_path = processed_dir / "fullsize_summary_video.mp4"
-        if params.with_muscle:
-            processed_muscle_frames_dir = processed_dir / "fullsize_muscle_images/"
-            overlay_samples_dir = processed_dir / "fullsize_2camera_overlay_samples/"
-    if params.with_muscle:
-        muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
+    muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
+    processed_calcium_frames_dir = processed_dir / f"{prefix}_calcium_images/"
+    processed_fiducial_frames_dir = processed_dir / f"{prefix}_fiducial_images/"
+    overlay_samples_dir = processed_dir / f"{prefix}_2camera_overlay_samples/"
+    fiducial_overlay_samples_dir = (
+        processed_dir / f"{prefix}_calcium_fiducial_overlay_samples/"
+    )
 
     if params.reuse_behavior_alignment:
         # Reuse previously computed behavior outputs; skip stage interpolation and the
@@ -275,6 +288,12 @@ def postprocess_recording_data(
         # 2. Run SLEAP to detect fly position and orientation for each frame
         # 3. Rotate and crop each frame to align the fly (centered, facing up)
         config = load_spotlight_tools_config()
+        precomputed_keypoints_xy = None
+        if params.reuse_pose_estimation:
+            logger.info(f"Reusing 2D pose from {alignment_metadata_path}")
+            precomputed_keypoints_xy = load_pre_alignment_keypoints(
+                alignment_metadata_path, config["pose2d"]["keypoint_names"]
+            )
         logger.info("Decoding and transforming behavior frames...")
         decode_and_align_all_behavior_frames(
             raw_behavior_frame_paths=raw_behavior_images_paths,
@@ -283,6 +302,7 @@ def postprocess_recording_data(
             output_metadata_path=alignment_metadata_path,
             keypoints_code2name=config["pose2d"]["keypoint_names"],
             align_fly=params.align_fly,
+            precomputed_keypoints_xy=precomputed_keypoints_xy,
             use_shm=params.use_shm,
             sleap_batch_size=params.sleap_batch_size,
             crop_dim=params.crop_dim,
@@ -301,9 +321,11 @@ def postprocess_recording_data(
             experiment_parameters_path=experiment_parameters_path,
             processed_behavior_frame_metadata_path=behavior_frames_metadata_path,
             raw_muscle_images_dir=raw_muscle_images_dir,
-            transformed_muscle_images_output_dir=processed_muscle_frames_dir,
+            transformed_calcium_images_output_dir=processed_calcium_frames_dir,
+            transformed_fiducial_images_output_dir=processed_fiducial_frames_dir,
             muscle_metadata_output_path=muscle_frames_metadata_path,
             homography_path=homography_path,
+            muscle_camera_roi_path=metadata_dir / "muscle_camera_roi.yaml",
             align_fly=params.align_fly,
             behavior_alignment_metadata_path=alignment_metadata_path,
             processed_behavior_video_path=processed_behavior_video_path,
@@ -320,7 +342,7 @@ def postprocess_recording_data(
             output_path=summary_video_path,
             with_muscle=params.with_muscle,
             draw_2dpose=params.align_fly,
-            muscle_images_dir=processed_muscle_frames_dir,
+            calcium_images_dir=processed_calcium_frames_dir,
             muscle_metadata_path=muscle_frames_metadata_path,
             experiment_parameters_path=experiment_parameters_path,
             pose_2d_path=alignment_metadata_path,
@@ -339,13 +361,23 @@ def postprocess_recording_data(
             logger.info("Generating muscle-behavior overlay samples...")
             generate_overlay_samples(
                 behavior_video_path=processed_behavior_video_path,
-                muscle_images_dir=processed_muscle_frames_dir,
+                calcium_images_dir=processed_calcium_frames_dir,
                 muscle_metadata_path=muscle_frames_metadata_path,
                 experiment_parameters_path=experiment_parameters_path,
                 output_dir=overlay_samples_dir,
                 muscle_vrange=params.muscle_vrange,
                 num_samples=params.num_muscle_samples,
             )
+            # Fiducial frames are not warped if the homography lacks fiducial_to_calcium
+            if processed_fiducial_frames_dir.exists():
+                logger.info("Generating calcium-fiducial overlay samples...")
+                generate_calcium_fiducial_overlay_samples(
+                    calcium_images_dir=processed_calcium_frames_dir,
+                    fiducial_images_dir=processed_fiducial_frames_dir,
+                    muscle_metadata_path=muscle_frames_metadata_path,
+                    output_dir=fiducial_overlay_samples_dir,
+                    num_samples=params.num_muscle_samples,
+                )
 
 
 def main():
