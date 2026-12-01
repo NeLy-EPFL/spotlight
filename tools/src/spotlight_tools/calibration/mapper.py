@@ -1,3 +1,5 @@
+import logging
+
 import numpy as np
 import yaml
 import cv2
@@ -510,13 +512,19 @@ class BehaviorMuscleCrossMapper:
 
 class HomographyMapper:
     """
-    Maps between behavior and muscle camera coordinates using homography transformation.
+    Maps between behavior and calcium camera coordinates using homography
+    transformation.
 
     This class provides methods to convert pixel coordinates between the two cameras
-    using the homography matrix computed from ChArUco board calibration. "Muscle"
-    is the calcium camera. If the calibration includes the fiducial camera, its
-    homographies to and from the calcium camera are available as
-    ``H_fiducial2calcium`` and ``H_calcium2fiducial`` (None otherwise).
+    using the homography matrix computed from ChArUco board calibration. If the
+    calibration includes the fiducial camera, its homographies to and from the
+    calcium camera are available as `H_fiducial2calcium` and `H_calcium2fiducial`
+    (None otherwise).
+
+    Calibrations written before the fiducial camera was added call the calcium
+    camera "muscle" (`behavior_to_muscle` and `muscle_to_behavior`); they are still
+    read, with a warning. The old attribute and method names (`H_beh2muscle`,
+    `behavior_to_muscle`, ...) remain available as aliases.
 
     Args:
         homography_parameters (dict | str | Path): Homography parameters
@@ -525,8 +533,8 @@ class HomographyMapper:
 
     Example:
         >>> mapper = HomographyMapper("homography_result.yaml")
-        >>> muscle_coords = mapper.behavior_to_muscle(behavior_coords)
-        >>> behavior_coords = mapper.muscle_to_behavior(muscle_coords)
+        >>> calcium_coords = mapper.behavior_to_calcium(behavior_coords)
+        >>> behavior_coords = mapper.calcium_to_behavior(calcium_coords)
     """
 
     def __init__(self, homography_parameters: dict | str | Path):
@@ -535,11 +543,15 @@ class HomographyMapper:
                 homography_parameters = yaml.safe_load(f)
 
         # Load homography matrices
-        self.H_beh2muscle = np.array(
-            homography_parameters["behavior_to_muscle"]["matrix"]
+        if "behavior_to_calcium" not in homography_parameters:
+            homography_parameters = _rename_legacy_homography_keys(
+                homography_parameters
+            )
+        self.H_beh2calcium = np.array(
+            homography_parameters["behavior_to_calcium"]["matrix"]
         )
-        self.H_muscle2beh = np.array(
-            homography_parameters["muscle_to_behavior"]["matrix"]
+        self.H_calcium2beh = np.array(
+            homography_parameters["calcium_to_behavior"]["matrix"]
         )
 
         # Fiducial camera homographies (absent in calibrations that predate it)
@@ -556,108 +568,119 @@ class HomographyMapper:
         # Store metadata
         self.metadata = homography_parameters.get("metadata", {})
 
-    def behavior_to_muscle(self, behavior_coords: np.ndarray) -> np.ndarray:
+    def behavior_to_calcium(self, behavior_coords: np.ndarray) -> np.ndarray:
         """
-        Transform coordinates from behavior camera to muscle camera.
+        Transform coordinates from behavior camera to calcium camera.
 
         Args:
             behavior_coords: Array of shape (N, 2) or (2,) containing (x, y) coordinates
                 in behavior camera pixel space
 
         Returns:
-            Array of same shape containing (x, y) coordinates in muscle camera pixel space
+            Array of same shape containing (x, y) coordinates in calcium camera pixel
+            space
         """
-        # Handle single point
-        single_point = False
-        if behavior_coords.ndim == 1:
-            behavior_coords = behavior_coords.reshape(1, -1)
-            single_point = True
+        return _apply_homography(self.H_beh2calcium, behavior_coords)
 
-        # Convert to homogeneous coordinates
-        ones = np.ones((behavior_coords.shape[0], 1))
-        behavior_homogeneous = np.hstack([behavior_coords, ones])
-
-        # Apply homography
-        muscle_homogeneous = (self.H_beh2muscle @ behavior_homogeneous.T).T
-
-        # Convert back to Cartesian coordinates
-        muscle_coords = muscle_homogeneous[:, :2] / muscle_homogeneous[:, 2:3]
-
-        if single_point:
-            return muscle_coords.flatten()
-        return muscle_coords
-
-    def muscle_to_behavior(self, muscle_coords: np.ndarray) -> np.ndarray:
+    def calcium_to_behavior(self, calcium_coords: np.ndarray) -> np.ndarray:
         """
-        Transform coordinates from muscle camera to behavior camera.
+        Transform coordinates from calcium camera to behavior camera.
 
         Args:
-            muscle_coords: Array of shape (N, 2) or (2,) containing (x, y) coordinates
-                in muscle camera pixel space
+            calcium_coords: Array of shape (N, 2) or (2,) containing (x, y) coordinates
+                in calcium camera pixel space
 
         Returns:
-            Array of same shape containing (x, y) coordinates in behavior camera pixel space
+            Array of same shape containing (x, y) coordinates in behavior camera pixel
+            space
         """
-        # Handle single point
-        single_point = False
-        if muscle_coords.ndim == 1:
-            muscle_coords = muscle_coords.reshape(1, -1)
-            single_point = True
+        return _apply_homography(self.H_calcium2beh, calcium_coords)
 
-        # Convert to homogeneous coordinates
-        ones = np.ones((muscle_coords.shape[0], 1))
-        muscle_homogeneous = np.hstack([muscle_coords, ones])
-
-        # Apply homography
-        behavior_homogeneous = (self.H_muscle2beh @ muscle_homogeneous.T).T
-
-        # Convert back to Cartesian coordinates
-        behavior_coords = behavior_homogeneous[:, :2] / behavior_homogeneous[:, 2:3]
-
-        if single_point:
-            return behavior_coords.flatten()
-        return behavior_coords
-
-    def warp_image_behavior_to_muscle(
+    def warp_image_behavior_to_calcium(
         self,
         behavior_image: np.ndarray,
         output_shape: tuple[int, int],
     ) -> np.ndarray:
         """
-        Warp behavior camera image to muscle camera coordinate system.
+        Warp behavior camera image to calcium camera coordinate system.
 
         Args:
             behavior_image: Behavior camera image
             output_shape: Output image shape (height, width)
 
         Returns:
-            Warped image in muscle camera coordinate system
+            Warped image in calcium camera coordinate system
         """
         return cv2.warpPerspective(
             behavior_image,
-            self.H_beh2muscle,
+            self.H_beh2calcium,
             (output_shape[1], output_shape[0]),
             flags=cv2.INTER_LINEAR,
         )
 
-    def warp_image_muscle_to_behavior(
+    def warp_image_calcium_to_behavior(
         self,
-        muscle_image: np.ndarray,
+        calcium_image: np.ndarray,
         output_shape: tuple[int, int],
     ) -> np.ndarray:
         """
-        Warp muscle camera image to behavior camera coordinate system.
+        Warp calcium camera image to behavior camera coordinate system.
 
         Args:
-            muscle_image: Muscle camera image
+            calcium_image: Calcium camera image
             output_shape: Output image shape (height, width)
 
         Returns:
             Warped image in behavior camera coordinate system
         """
         return cv2.warpPerspective(
-            muscle_image,
-            self.H_muscle2beh,
+            calcium_image,
+            self.H_calcium2beh,
             (output_shape[1], output_shape[0]),
             flags=cv2.INTER_LINEAR,
         )
+
+    # Names from before the fiducial camera was added, when "muscle" meant the
+    # calcium camera. Kept for existing code; use the calcium names instead.
+    @property
+    def H_beh2muscle(self) -> np.ndarray:
+        return self.H_beh2calcium
+
+    @property
+    def H_muscle2beh(self) -> np.ndarray:
+        return self.H_calcium2beh
+
+    behavior_to_muscle = behavior_to_calcium
+    muscle_to_behavior = calcium_to_behavior
+    warp_image_behavior_to_muscle = warp_image_behavior_to_calcium
+    warp_image_muscle_to_behavior = warp_image_calcium_to_behavior
+
+
+def _apply_homography(H: np.ndarray, coords: np.ndarray) -> np.ndarray:
+    """Apply homography `H` to (x, y) coordinates of shape (N, 2) or (2,)."""
+    # Handle single point
+    single_point = coords.ndim == 1
+    coords = coords.reshape(-1, 2)
+
+    # Convert to homogeneous coordinates, apply homography, and convert back
+    homogeneous = np.hstack([coords, np.ones((coords.shape[0], 1))])
+    transformed = (H @ homogeneous.T).T
+    transformed = transformed[:, :2] / transformed[:, 2:3]
+
+    if single_point:
+        return transformed.flatten()
+    return transformed
+
+
+def _rename_legacy_homography_keys(homography_parameters: dict) -> dict:
+    """Return homography parameters written before the fiducial camera was added,
+    with the calcium camera's homographies renamed from "muscle" to "calcium"."""
+    logging.getLogger(__name__).warning(
+        "The homography calibration uses the old keys behavior_to_muscle and "
+        "muscle_to_behavior (now behavior_to_calcium and calcium_to_behavior). "
+        "Rerun fit-homography to update it."
+    )
+    renamed = dict(homography_parameters)
+    renamed["behavior_to_calcium"] = renamed.pop("behavior_to_muscle")
+    renamed["calcium_to_behavior"] = renamed.pop("muscle_to_behavior")
+    return renamed

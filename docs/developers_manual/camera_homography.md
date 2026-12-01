@@ -4,10 +4,12 @@ The camera homography maps pixels between the three cameras, so that
 post-processing can warp muscle frames onto behavior frames. It is fitted from
 images of a ChArUco board seen by all cameras at once, and consists of:
 
-- **behavior → calcium (muscle)** (`behavior_to_muscle`, and its inverse
-  `muscle_to_behavior`), used to warp calcium frames onto behavior frames;
+- **behavior → calcium** (`behavior_to_calcium`, and its inverse
+  `calcium_to_behavior`), used to warp calcium frames onto behavior frames;
 - **fiducial → calcium** (`fiducial_to_calcium`, and its inverse
   `calcium_to_fiducial`).
+
+"Muscle" refers to both muscle cameras (e.g. `muscle_camera_roi.yaml` holds the ROIs of both); "calcium" and "fiducial" refer to one of them. Scans and calibrations from before the fiducial camera was added call the calcium camera "muscle" (`muscle_camera/`, `behavior_to_muscle`, `muscle_to_behavior`). They are still read, with a warning.
 
 This is independent of [arena registration](arena_registration.md), which maps the
 behavior camera to stage/arena coordinates.
@@ -50,7 +52,7 @@ At each position, the program waits for the stage to settle (200 ms, then drops
 
 ```
 behavior_camera/homography_scan_pos{p}_frame{i}.jpg
-muscle_camera/homography_scan_pos{p}_frame{i}.tif     (calcium camera)
+calcium_camera/homography_scan_pos{p}_frame{i}.tif
 fiducial_camera/homography_scan_pos{p}_frame{i}.tif
 muscle_camera_roi.yaml                                 (ROIs used for the scan)
 stage_positions.csv                                    (grid scan only)
@@ -92,8 +94,8 @@ muscle imaging is enabled, the GUI asks for confirmation before recording, and t
 recorder logs an error.
 
 `postprocess-recording --with-muscle` warps the calcium frames with
-`muscle_to_behavior` from that snapshot, or from `--homography-path` if given (e.g.
-to apply a newer calibration), and the fiducial frames with `muscle_to_behavior`
+`calcium_to_behavior` from that snapshot, or from `--homography-path` if given (e.g.
+to apply a newer calibration), and the fiducial frames with `calcium_to_behavior`
 composed with `fiducial_to_calcium`. Overlays of sample frames
 (`*_2camera_overlay_samples/` and `*_calcium_fiducial_overlay_samples/` in
 `processed/`) show whether each homography still matches the setup. It warns if the recording's
