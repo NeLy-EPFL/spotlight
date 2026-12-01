@@ -48,7 +48,10 @@ from spotlight.postprocessing.muscle import (
     save_muscle_metadata_csv,
 )
 from spotlight.postprocessing.stage import interp_stage_pos_at_behavior_frames
-from spotlight.postprocessing.visualize import generate_summary_video
+from spotlight.postprocessing.visualize import (
+    generate_muscle_overlay_samples,
+    generate_summary_video,
+)
 
 
 sys.stdout = os.fdopen(sys.stdout.fileno(), "w", buffering=1)
@@ -153,6 +156,10 @@ class MuscleParams:
     started orphans. "auto" (default) detects this from the frames
     themselves."""
 
+    num_overlay_samples: int = 10
+    """Number of evenly spaced muscle frames saved as overlay JPEGs (muscle
+    on behavior, and calcium on fiducial) to check the homographies. 0
+    disables."""
     homography_path: Path | Literal["native"] = "native"
     """Homography calibration file for muscle-to-behavior frame mapping.
     "native" (default) uses `metadata/homography_parameters.yaml` in the
@@ -566,6 +573,7 @@ def _run_pipeline(
     fiducial_h5_path = postprocessed_dir / f"{muscle_prefix}_fiducial_images.h5"
 
     flipped_prob = None
+    muscle_h5_paths = None
     if params.start_from == "start":
         t_step = time.perf_counter()
         logger.info("Interpolating stage positions for behavior frames...")
@@ -577,7 +585,6 @@ def _run_pipeline(
         logger.info(f"STEP TIME stage_interp: {time.perf_counter() - t_step:.1f}s")
 
         muscle_mapping = None
-        muscle_h5_paths = None
         if run_muscle:
             t_step = time.perf_counter()
             logger.info("Planning muscle<->behavior frame mapping...")
@@ -663,6 +670,14 @@ def _run_pipeline(
             save_muscle_metadata_csv(
                 muscle_mapping, postprocessed_dir / "muscle_frames_metadata.csv"
             )
+            if params.muscle.num_overlay_samples > 0:
+                generate_muscle_overlay_samples(
+                    raw_behavior_paths=raw_behavior_paths,
+                    postprocessed_dir=postprocessed_dir,
+                    muscle_h5_paths=muscle_h5_paths,
+                    output_prefix=muscle_prefix,
+                    num_samples=params.muscle.num_overlay_samples,
+                )
         flipped_prob = behavior_result["flipped_prob"]
     elif params.start_from == "pose2d":
         t_step = time.perf_counter()
@@ -738,6 +753,17 @@ def _run_pipeline(
         )
         logger.info(f"STEP TIME replay_physics: {time.perf_counter() - t_step:.1f}s")
 
+    if run_muscle and muscle_h5_paths is None:
+        # Reusing the muscle frames of an earlier run (--start-from)
+        muscle_h5_paths = {
+            camera: path
+            for camera, path in [
+                ("calcium", calcium_h5_path),
+                ("fiducial", fiducial_h5_path),
+            ]
+            if path.exists()
+        }
+
     summary_video_total_s = None
     if params.summary_video.enabled:
         if summary_video_output_path.exists() and not params.summary_video.force_redo:
@@ -759,8 +785,7 @@ def _run_pipeline(
                 with_replay=params.physics_replay.enabled,
                 behavior_fps=behavior_fps,
                 flipped_prob=flipped_prob,
-                muscle_h5_path=calcium_h5_path if run_muscle else None,
-                muscle_dataset_name=calcium_h5_path.stem if run_muscle else None,
+                muscle_h5_paths=muscle_h5_paths,
                 pose2d_h5_path=pose2d_h5_path,
                 inverse_kinematics_h5_path=inverse_kinematics_h5_path,
                 physics_replay_h5_path=physics_replay_h5_path,

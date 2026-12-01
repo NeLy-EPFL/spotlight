@@ -133,6 +133,7 @@ PANEL_NAMES = {
     "replay": "Physics replay",
 }
 POSE2D_RAW_LEGEND_LINE = "gray: raw predictions"
+MUSCLE_TWO_CAMERA_LEGEND_LINE = "green: calcium, magenta: fiducial"
 POSE2D_IK_LEGEND_LINES = [POSE2D_RAW_LEGEND_LINE, "colored: IK fit"]
 RAW_BOX_LEGEND_LINES = [
     "yellow: accepted",
@@ -435,6 +436,7 @@ def _precompute_panel_overlays(
     raw_paths: list[Path],
     show_aligned: bool,
     with_muscle: bool,
+    with_fiducial: bool,
     with_pose2d: bool,
     with_row2: bool,
     with_ik: bool,
@@ -499,6 +501,7 @@ def _precompute_panel_overlays(
         overlays["muscle"] = _make_panel_overlay(
             PANEL_SIZE, PANEL_SIZE, PANEL_NAMES["muscle"],
             crop_scale_bar_px, scale_bar_label, None,
+            extra_title_lines=[MUSCLE_TWO_CAMERA_LEGEND_LINE] if with_fiducial else None,
         )  # fmt: skip
         row1_widths.append(PANEL_SIZE)
 
@@ -618,10 +621,9 @@ def _render_chunk(
     panel_overlays: dict,
     border_lines: list[tuple[tuple[int, int], tuple[int, int]]],
     with_muscle: bool,
-    muscle_h5_path: Path | None,
-    muscle_dataset_name: str | None,
+    muscle_h5_paths: dict[str, Path] | None,
     muscle_meta: pd.DataFrame | None,
-    muscle_vrange: tuple[int, int] | None,
+    muscle_vranges: dict[str, tuple[int, int]] | None,
     muscle_lut: np.ndarray | None,
     with_pose2d: bool,
     pose2d_data: np.ndarray | None,
@@ -676,18 +678,29 @@ def _render_chunk(
     # looked up per frame inside the threaded compositing below: h5py
     # handles aren't safe to share across threads, and one batched fancy-
     # index read is cheaper than one `__getitem__` per frame anyway.
-    muscle_row_by_frame = {}
+    # Each frame's muscle panel, already in RGB: the calcium frame through
+    # the colormap, or, with the fiducial camera, both cameras as a
+    # green/magenta overlay (see `_muscle_overlay`).
+    muscle_rgb_by_frame = {}
     if with_muscle:
         ids = muscle_meta["corresponding_behavior_frame_id"].to_numpy()
         frame_idxs = np.arange(chunk_start, chunk_end)
         row_pos = np.searchsorted(ids, frame_idxs, side="right") - 1
         needed = sorted({int(p) for p in row_pos if p >= 0})
         if needed:
-            with h5py.File(muscle_h5_path, "r") as f:
-                fetched = f[muscle_dataset_name][needed]
+            fetched = {}
+            for camera, path in muscle_h5_paths.items():
+                with h5py.File(path, "r") as f:
+                    fetched[camera] = _to_uint8(
+                        f[path.stem][needed], muscle_vranges[camera]
+                    )
+            if "fiducial" in fetched:
+                panels = _muscle_overlay(fetched["calcium"], fetched["fiducial"])
+            else:
+                panels = muscle_lut[fetched["calcium"]]
             slot_by_pos = {p: s for s, p in enumerate(needed)}
-            muscle_row_by_frame = {
-                int(fi): fetched[slot_by_pos[int(p)]]
+            muscle_rgb_by_frame = {
+                int(fi): panels[slot_by_pos[int(p)]]
                 for fi, p in zip(frame_idxs, row_pos)
                 if p >= 0
             }
@@ -761,16 +774,9 @@ def _render_chunk(
             )  # fmt: skip
 
         if with_muscle:
-            muscle_img = muscle_row_by_frame.get(i)
-            if muscle_img is not None:
-                norm = np.clip(
-                    (muscle_img.astype(np.float32) - muscle_vrange[0])
-                    / max(1, muscle_vrange[1] - muscle_vrange[0]),
-                    0, 1,
-                )  # fmt: skip
-                lut_idx = (norm * (COLORMAP_LUT_SIZE - 1)).astype(np.uint8)
-                muscle_bgr = muscle_lut[lut_idx]
-                muscle_bgr = _resize_square(muscle_bgr, PANEL_SIZE)
+            muscle_rgb = muscle_rgb_by_frame.get(i)
+            if muscle_rgb is not None:
+                muscle_bgr = _resize_square(muscle_rgb, PANEL_SIZE)
             else:
                 muscle_bgr = _unavailable_panel()
             row1.append(_apply_overlay(muscle_bgr, panel_overlays.get("muscle")))
@@ -970,8 +976,7 @@ def generate_summary_video(
     with_replay: bool,
     behavior_fps: float,
     flipped_prob: np.ndarray | None,
-    muscle_h5_path: Path | None,
-    muscle_dataset_name: str | None,
+    muscle_h5_paths: dict[str, Path] | None,
     pose2d_h5_path: Path | None,
     inverse_kinematics_h5_path: Path | None,
     physics_replay_h5_path: Path | None,
@@ -1155,25 +1160,23 @@ def generate_summary_video(
                 )
                 replay_frame_lookup[~show_ik] = -1
 
-    muscle_meta = None
+    muscle_meta = muscle_vranges = None
     if with_muscle:
         muscle_meta = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
-        if muscle_vrange is None:
-            with h5py.File(muscle_h5_path, "r") as f:
-                dataset = f[muscle_dataset_name]
-                sample = dataset[:: max(1, len(dataset) // 50)]
-            nonzero = sample[sample > 0]
-            muscle_vrange = (
-                (int(np.percentile(nonzero, 50)), int(np.percentile(nonzero, 99)))
-                if nonzero.size
-                else (0, 65535)
-            )
+        # `muscle_vrange`, if given, applies to the calcium camera only
+        muscle_vranges = {
+            camera: _auto_muscle_vrange(path)
+            for camera, path in muscle_h5_paths.items()
+        }
+        if muscle_vrange is not None:
+            muscle_vranges["calcium"] = muscle_vrange
 
     panel_overlays, border_lines = _precompute_panel_overlays(
         recording_dir=recording_dir,
         raw_paths=raw_paths,
         show_aligned=show_aligned,
         with_muscle=with_muscle,
+        with_fiducial=with_muscle and "fiducial" in muscle_h5_paths,
         with_pose2d=with_pose2d,
         with_row2=with_pose2d,
         with_ik=with_ik,
@@ -1212,8 +1215,8 @@ def generate_summary_video(
                 transform_matrices=transform_matrices, box_corners=box_corners,
                 is_flipped=is_flipped, panel_overlays=panel_overlays,
                 border_lines=border_lines, with_muscle=with_muscle,
-                muscle_h5_path=muscle_h5_path, muscle_dataset_name=muscle_dataset_name,
-                muscle_meta=muscle_meta, muscle_vrange=muscle_vrange, muscle_lut=muscle_lut,
+                muscle_h5_paths=muscle_h5_paths, muscle_meta=muscle_meta,
+                muscle_vranges=muscle_vranges, muscle_lut=muscle_lut,
                 with_pose2d=with_pose2d, pose2d_data=pose2d_data, node_names=node_names,
                 edges=edges, point_colors=point_colors, edge_colors=edge_colors,
                 show_pose_overlay=show_pose_overlay,
@@ -1277,3 +1280,102 @@ def generate_summary_video(
         )
 
     logger.info(f"Saved {output_path}")
+
+
+def _auto_muscle_vrange(h5_path: Path) -> tuple[int, int]:
+    """Display range (min, max) of a muscle H5 (dataset named after the
+    file): the 50th and 99th percentiles of the nonzero pixels of about 50
+    evenly spaced frames. Zero pixels are the warp's out-of-view border."""
+    with h5py.File(h5_path, "r") as f:
+        dataset = f[h5_path.stem]
+        sample = dataset[:: max(1, len(dataset) // 50)]
+    nonzero = sample[sample > 0]
+    if not nonzero.size:
+        return 0, 65535
+    return int(np.percentile(nonzero, 50)), int(np.percentile(nonzero, 99))
+
+
+def _to_uint8(image: np.ndarray, vrange: tuple[int, int]) -> np.ndarray:
+    """Map [vmin, vmax] of `image` to [0, 255], clipping values outside it."""
+    scale = 255 / max(1, vrange[1] - vrange[0])
+    return np.clip((image.astype(np.float32) - vrange[0]) * scale, 0, 255).astype(
+        np.uint8
+    )
+
+
+def _muscle_overlay(calcium: np.ndarray, fiducial: np.ndarray) -> np.ndarray:
+    """Calcium in green, fiducial in magenta (both uint8). The channel order
+    is the same in RGB and BGR."""
+    return np.stack([fiducial, calcium, fiducial], axis=-1)
+
+
+def generate_muscle_overlay_samples(
+    *,
+    raw_behavior_paths: list[Path],
+    postprocessed_dir: Path,
+    muscle_h5_paths: dict[str, Path],
+    output_prefix: str,
+    num_samples: int,
+    jpeg_quality: int = 95,
+) -> None:
+    """Save overlays of evenly spaced muscle frames as JPEGs, to check the
+    homographies by eye. Files are named by behavior frame ID, in
+    `{output_prefix}_muscle_behavior_overlay_samples/` (behavior in red,
+    calcium in green) and, with the fiducial camera,
+    `{output_prefix}_calcium_fiducial_overlay_samples/` (calcium in green,
+    fiducial in magenta).
+
+    Each camera uses one display range for all samples (see
+    `_auto_muscle_vrange`), so that brightness is comparable across them.
+    `output_prefix` is "aligned" or "fullsize", matching the muscle H5
+    files: aligned samples re-derive the behavior crop from the raw frame
+    and its saved alignment transform. `raw_behavior_paths` are the raw
+    behavior files the pipeline processed (restricted by `--frame-range`).
+    """
+    logger = logging.getLogger(__name__)
+    muscle_meta = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
+    rows = np.unique(np.linspace(0, len(muscle_meta) - 1, num_samples).round())
+    rows = rows.astype(int).tolist()
+    muscle = {}
+    for camera, path in muscle_h5_paths.items():
+        with h5py.File(path, "r") as f:
+            frames = f[path.stem][rows]
+        muscle[camera] = _to_uint8(frames, _auto_muscle_vrange(path))
+
+    transform_matrices = None
+    if output_prefix == "aligned":
+        with h5py.File(postprocessed_dir / "behavior_alignment_transforms.h5") as f:
+            transform_matrices = f["transform_matrices"][:]
+
+    behavior_dir = (
+        postprocessed_dir / f"{output_prefix}_muscle_behavior_overlay_samples"
+    )
+    fiducial_dir = (
+        postprocessed_dir / f"{output_prefix}_calcium_fiducial_overlay_samples"
+    )
+    output_dirs = [behavior_dir] + ([fiducial_dir] if "fiducial" in muscle else [])
+    for output_dir in output_dirs:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    encode_params = [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality]
+    behavior_frame_ids = muscle_meta["corresponding_behavior_frame_id"].to_numpy()
+    for slot, row in enumerate(rows):
+        behavior_frame_id = int(behavior_frame_ids[row])
+        filename = f"behavior_frame_{behavior_frame_id:09d}.jpg"
+        # Every raw JPEG packs 3 consecutive monochrome frames, as B, G, R
+        raw_image = cv2.imread(str(raw_behavior_paths[behavior_frame_id // 3]))
+        behavior = raw_image[:, :, behavior_frame_id % 3]
+        if transform_matrices is not None:
+            height, width = muscle["calcium"].shape[1:]
+            behavior = cv2.warpAffine(
+                behavior, transform_matrices[behavior_frame_id], (width, height)
+            )
+        calcium = muscle["calcium"][slot]
+        overlay = np.stack([np.zeros_like(calcium), calcium, behavior], axis=-1)
+        cv2.imwrite(str(behavior_dir / filename), overlay, encode_params)
+        if "fiducial" in muscle:
+            overlay = _muscle_overlay(calcium, muscle["fiducial"][slot])
+            cv2.imwrite(str(fiducial_dir / filename), overlay, encode_params)
+    logger.info(
+        f"Saved {len(rows)} muscle overlay samples to "
+        + ", ".join(str(d) for d in output_dirs)
+    )

@@ -469,9 +469,7 @@ def restrict_mapping_to_frame_range(
     ids = mapping.corresponding_behavior_frame_id
     keep = (ids >= frame_start) & (ids < frame_end)
     return MuscleBehaviorMapping(
-        calcium_image_paths=[
-            p for p, k in zip(mapping.calcium_image_paths, keep) if k
-        ],
+        calcium_image_paths=[p for p, k in zip(mapping.calcium_image_paths, keep) if k],
         corresponding_behavior_frame_id=ids[keep] - frame_start,
         x_pos_mm_interp=mapping.x_pos_mm_interp[keep],
         y_pos_mm_interp=mapping.y_pos_mm_interp[keep],

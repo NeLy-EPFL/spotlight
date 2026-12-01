@@ -112,12 +112,14 @@ def add_synthetic_muscle_data(recording_dir: Path) -> None:
             image = rng.integers(1000, 3000, MUSCLE_SHAPE, dtype=np.uint16)
             cv2.imwrite(str(muscle_dir / f"{stem}_{camera}.tif"), image)
         acquired_time_us = 1_000_000 + i * period_us
-        pd.DataFrame({
-            "frame_id": [i, i],
-            "camera": ["calcium", "fiducial"],
-            "acquired_time_us": [acquired_time_us] * 2,
-            "received_time_us": [acquired_time_us + 1000] * 2,
-        }).to_csv(muscle_dir / f"{stem}.csv", index=False)
+        pd.DataFrame(
+            {
+                "frame_id": [i, i],
+                "camera": ["calcium", "fiducial"],
+                "acquired_time_us": [acquired_time_us] * 2,
+                "received_time_us": [acquired_time_us + 1000] * 2,
+            }
+        ).to_csv(muscle_dir / f"{stem}.csv", index=False)
 
     rois = {
         camera: {"x": 0, "y": 0, "width": MUSCLE_SHAPE[1], "height": MUSCLE_SHAPE[0]}
@@ -125,21 +127,17 @@ def add_synthetic_muscle_data(recording_dir: Path) -> None:
     }
     metadata_dir = recording_dir / "metadata"
     (metadata_dir / "muscle_camera_roi.yaml").write_text(yaml.safe_dump(rois))
-    calcium_to_behavior = np.diag([
-        BEHAVIOR_SHAPE[1] / MUSCLE_SHAPE[1], BEHAVIOR_SHAPE[0] / MUSCLE_SHAPE[0], 1
-    ])
+    calcium_to_behavior = np.diag(
+        [BEHAVIOR_SHAPE[1] / MUSCLE_SHAPE[1], BEHAVIOR_SHAPE[0] / MUSCLE_SHAPE[0], 1]
+    )
     homography = {
         "calcium_to_behavior": {"matrix": calcium_to_behavior.tolist()},
-        "behavior_to_calcium": {
-            "matrix": np.linalg.inv(calcium_to_behavior).tolist()
-        },
+        "behavior_to_calcium": {"matrix": np.linalg.inv(calcium_to_behavior).tolist()},
         "fiducial_to_calcium": {"matrix": np.eye(3).tolist()},
         "calcium_to_fiducial": {"matrix": np.eye(3).tolist()},
         "metadata": {"muscle_camera_roi": rois},
     }
-    (metadata_dir / "homography_parameters.yaml").write_text(
-        yaml.safe_dump(homography)
-    )
+    (metadata_dir / "homography_parameters.yaml").write_text(yaml.safe_dump(homography))
 
 
 @pytest.mark.parametrize(
@@ -150,7 +148,8 @@ def test_smoke_with_muscle(
     mini_recording_dir: Path, alignment_mode: str, frame_shape: tuple[int, int]
 ) -> None:
     """With two-camera muscle data, both cameras' frames are warped into
-    their own H5 files, one frame per muscle frame."""
+    their own H5 files, one frame per muscle frame, and overlay samples are
+    saved."""
     add_synthetic_muscle_data(mini_recording_dir)
     result = run_postprocess(
         mini_recording_dir,
@@ -170,5 +169,9 @@ def test_smoke_with_muscle(
             assert f[name][:].any()
     metadata = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
     assert len(metadata) == N_MUSCLE_FRAMES
+    # The default 10 overlay samples cover all 5 muscle frames
+    for overlay in ("muscle_behavior", "calcium_fiducial"):
+        samples_dir = postprocessed_dir / f"{alignment_mode}_{overlay}_overlay_samples"
+        assert len(list(samples_dir.glob("*.jpg"))) == N_MUSCLE_FRAMES
     assert "differ from the ones the homography" not in result.stderr
     assert_nonempty_video(postprocessed_dir / "summary_video.mp4")
