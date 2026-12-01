@@ -3,7 +3,7 @@ import yaml
 import cv2
 import tyro
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Callable, NamedTuple
 from pathlib import Path
 from tqdm import tqdm
 import matplotlib.pyplot as plt
@@ -299,29 +299,43 @@ def visualize_exclusion_zone(
         )
 
 
-# Cameras captured by run-charuco-homography-scan: name -> (folder in the scan
-# directory, file extension, ChArUco detector parameter set). "muscle" is the
-# calcium camera; its folder keeps the name used before the fiducial camera was
-# added.
+class CameraSpec(NamedTuple):
+    """How run-charuco-homography-scan saves a camera's frames, and how to read
+    them."""
+
+    folder: str  # subfolder of the scan directory
+    extension: str
+    detector: str  # ChArUco detector parameter set (see `detect_corners`)
+    load_frame: Callable[[Path], np.ndarray]  # reads a frame as 8-bit grayscale
+
+
+# Cameras captured by run-charuco-homography-scan. "muscle" is the calcium
+# camera; its folder keeps the name used before the fiducial camera was added.
 CAMERAS = {
-    "behavior": ("behavior_camera", ".jpg", "behavior_camera"),
-    "muscle": ("muscle_camera", ".tif", "muscle_camera"),
-    "fiducial": ("fiducial_camera", ".tif", "muscle_camera"),
+    "behavior": CameraSpec(
+        "behavior_camera", ".jpg", "behavior_camera", load_behavior_frame
+    ),
+    "muscle": CameraSpec("muscle_camera", ".tif", "muscle_camera", load_muscle_frame),
+    "fiducial": CameraSpec(
+        "fiducial_camera", ".tif", "muscle_camera", load_muscle_frame
+    ),
 }
 
-# Homographies to fit, as (source camera, destination camera, YAML key of the
-# forward matrix, YAML key of the inverse matrix).
+
+class HomographyPair(NamedTuple):
+    """A homography to fit, from the `src` camera to the `dst` camera, saved under
+    `forward_key` (and its inverse under `inverse_key`) in the result YAML."""
+
+    src: str
+    dst: str
+    forward_key: str
+    inverse_key: str
+
+
 HOMOGRAPHY_PAIRS = [
-    ("behavior", "muscle", "behavior_to_muscle", "muscle_to_behavior"),
-    ("fiducial", "muscle", "fiducial_to_calcium", "calcium_to_fiducial"),
+    HomographyPair("behavior", "muscle", "behavior_to_muscle", "muscle_to_behavior"),
+    HomographyPair("fiducial", "muscle", "fiducial_to_calcium", "calcium_to_fiducial"),
 ]
-
-
-def load_frame(path: Path, camera: str) -> np.ndarray:
-    """Read a scan frame as 8-bit grayscale."""
-    if camera == "behavior":
-        return load_behavior_frame(str(path))
-    return load_muscle_frame(str(path), low_pct=10, high_pct=95)
 
 
 def group_images_by_position(image_dir: Path, extension: str) -> dict:
@@ -378,8 +392,8 @@ def detect_corners_robustly(
         mirrored, and rejection statistics; or None if the median-image
         detection failed.
     """
-    detector_camera = CAMERAS[camera][2]
-    frames = [load_frame(path, camera) for path in paths]
+    detector_camera = CAMERAS[camera].detector
+    frames = [CAMERAS[camera].load_frame(path) for path in paths]
 
     # Detect corners in the preprocessed median frame, as saved and mirrored
     median_image = preprocess_image(np.median(frames, axis=0).astype(np.uint8))
@@ -489,7 +503,8 @@ def process_stage_position(
 
     # Match corners by ID for each homography whose cameras were captured
     matches = {}
-    for src, dst, _, _ in HOMOGRAPHY_PAIRS:
+    for pair in HOMOGRAPHY_PAIRS:
+        src, dst = pair.src, pair.dst
         if src not in detections or dst not in detections:
             continue
         src_positions = detections[src]["positions"]
@@ -501,7 +516,7 @@ def process_stage_position(
                 f"for stage position {stage_key}"
             )
             continue
-        matches[(src, dst)] = [
+        matches[pair.forward_key] = [
             (src_positions[corner_id], dst_positions[corner_id])
             for corner_id in common_ids
         ]
@@ -510,7 +525,7 @@ def process_stage_position(
     if visualization_dir is not None:
         viz_name = f"pos_x{stage_key[0]}_y{stage_key[1]}.png"
         for camera, detection in detections.items():
-            viz_dir = visualization_dir / CAMERAS[camera][0]
+            viz_dir = visualization_dir / CAMERAS[camera].folder
             viz_dir.mkdir(parents=True, exist_ok=True)
             fig = visualize_charuco_detection(
                 detection["median_image"],
@@ -558,7 +573,8 @@ def gather_matching_corners(
         Dictionary with stage positions as keys and matching corners as values
     """
     cameras = []
-    for camera, (folder, _, _) in CAMERAS.items():
+    for camera, spec in CAMERAS.items():
+        folder = spec.folder
         if (calibration_image_dir / folder).exists():
             cameras.append(camera)
         elif camera == "fiducial":
@@ -575,7 +591,7 @@ def gather_matching_corners(
     # Clean visualization directories if they exist (to avoid confusion with old visualizations)
     if visualization_dir is not None:
         for camera in cameras:
-            viz_dir = visualization_dir / CAMERAS[camera][0]
+            viz_dir = visualization_dir / CAMERAS[camera].folder
             if viz_dir.exists():
                 for file in viz_dir.iterdir():
                     if file.is_file():
@@ -585,7 +601,7 @@ def gather_matching_corners(
     print("Grouping images by stage position...")
     by_pos = {
         camera: group_images_by_position(
-            calibration_image_dir / CAMERAS[camera][0], CAMERAS[camera][1]
+            calibration_image_dir / CAMERAS[camera].folder, CAMERAS[camera].extension
         )
         for camera in cameras
     }
@@ -659,13 +675,15 @@ def gather_matching_corners(
     return matching_data
 
 
-def compute_homography_from_matches(matching_data: dict, pair: tuple) -> tuple:
+def compute_homography_from_matches(
+    matching_data: dict, pair: HomographyPair
+) -> tuple:
     """
     Compute homography matrix from matching corners across multiple images.
 
     Args:
         matching_data: Dictionary with matching corners data
-        pair: (source camera, destination camera)
+        pair: The homography to fit
 
     Returns:
         Tuple of (homography_matrix, inlier_mask, all_src_pts, all_dst_pts)
@@ -675,14 +693,16 @@ def compute_homography_from_matches(matching_data: dict, pair: tuple) -> tuple:
     all_dst_pts = []
 
     for data in matching_data.values():
-        for src_corner, dst_corner in data["matches"].get(pair, []):
+        for src_corner, dst_corner in data["matches"].get(pair.forward_key, []):
             all_src_pts.append(src_corner)
             all_dst_pts.append(dst_corner)
 
     all_src_pts = np.array(all_src_pts)
     all_dst_pts = np.array(all_dst_pts)
 
-    print(f"Total {pair[0]}/{pair[1]} matching corners collected: {len(all_src_pts)}")
+    print(
+        f"Total {pair.src}/{pair.dst} matching corners collected: {len(all_src_pts)}"
+    )
 
     # Compute homography using RANSAC
     H, inliers = cv2.findHomography(
@@ -959,8 +979,10 @@ def fit_homography(
     cameras = list(next(iter(matching_data.values()))["cameras"])
     image_sizes = {}
     for camera in cameras:
-        folder, extension, _ = CAMERAS[camera]
-        sample_path = next((calibration_image_dir / folder).glob(f"*{extension}"))
+        spec = CAMERAS[camera]
+        sample_path = next(
+            (calibration_image_dir / spec.folder).glob(f"*{spec.extension}")
+        )
         height, width = cv2.imread(str(sample_path), cv2.IMREAD_UNCHANGED).shape[:2]
         image_sizes[camera] = [width, height]
 
@@ -988,14 +1010,16 @@ def fit_homography(
         },
     }
 
-    for src, dst, forward_key, inverse_key in HOMOGRAPHY_PAIRS:
+    for pair in HOMOGRAPHY_PAIRS:
+        src, dst = pair.src, pair.dst
+        forward_key, inverse_key = pair.forward_key, pair.inverse_key
         if src not in cameras or dst not in cameras:
             continue
 
         # Compute homography and its inverse
         print(f"Computing {forward_key} homography...")
         H, inliers, src_pts, dst_pts = compute_homography_from_matches(
-            matching_data, (src, dst)
+            matching_data, pair
         )
         H_inv = np.linalg.inv(H)
 
