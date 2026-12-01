@@ -62,8 +62,6 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets SerialPort)
 # libjpeg-turbo / libtiff). Older installs (e.g. a self-built 4.8 in
 # /usr/local) are skipped in favor of a compatible one.
 find_package(OpenCV 4.10 REQUIRED)
-# libtiff, for writing ZSTD-compressed muscle TIFFs (see write_zstd_tiff)
-find_package(TIFF REQUIRED)
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp QUIET)
 
@@ -166,7 +164,7 @@ add_executable(run-spotlight
 target_include_directories(run-spotlight PRIVATE ${RECORDER_INCLUDE_DIR})
 target_link_libraries(run-spotlight pthread rt dl)
 target_link_libraries(run-spotlight Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(run-spotlight ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(run-spotlight ${OpenCV_LIBS})
 target_link_libraries(run-spotlight ${ZABER_MOTION_LIB})
 target_link_libraries(run-spotlight spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
 target_link_libraries(run-spotlight yaml-cpp)
@@ -184,7 +182,7 @@ add_executable(run-spotlight-headless
 target_include_directories(run-spotlight-headless PRIVATE ${RECORDER_INCLUDE_DIR})
 target_link_libraries(run-spotlight-headless pthread rt dl)
 target_link_libraries(run-spotlight-headless Qt6::SerialPort)
-target_link_libraries(run-spotlight-headless ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(run-spotlight-headless ${OpenCV_LIBS})
 target_link_libraries(run-spotlight-headless ${ZABER_MOTION_LIB})
 target_link_libraries(run-spotlight-headless spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
 target_link_libraries(run-spotlight-headless yaml-cpp)
@@ -213,7 +211,7 @@ function(add_camera_program name)
     target_link_libraries(${name} PRIVATE
         pthread rt dl
         Qt6::Widgets Qt6::SerialPort
-        ${OpenCV_LIBS} TIFF::TIFF
+        ${OpenCV_LIBS}
         spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>
         yaml-cpp
         comm_protocol)
@@ -247,7 +245,7 @@ add_executable(reset-stages
     src/common/utils.cc)
 target_include_directories(reset-stages PRIVATE ${RECORDER_INCLUDE_DIR})
 target_link_libraries(reset-stages PRIVATE Qt6::SerialPort)
-target_link_libraries(reset-stages PRIVATE ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(reset-stages PRIVATE ${OpenCV_LIBS})
 target_link_libraries(reset-stages PRIVATE ${ZABER_MOTION_LIB})
 target_link_libraries(reset-stages PRIVATE spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
 target_link_libraries(reset-stages PRIVATE yaml-cpp)
@@ -268,7 +266,7 @@ add_executable(run-arena-registration-scan
     src/common/utils.cc)
 target_include_directories(run-arena-registration-scan PRIVATE ${RECORDER_INCLUDE_DIR})
 target_link_libraries(run-arena-registration-scan Qt6::Widgets Qt6::SerialPort)
-target_link_libraries(run-arena-registration-scan ${OpenCV_LIBS} TIFF::TIFF)
+target_link_libraries(run-arena-registration-scan ${OpenCV_LIBS})
 target_link_libraries(run-arena-registration-scan ${ZABER_MOTION_LIB})
 target_link_libraries(run-arena-registration-scan spdlog::spdlog $<$<BOOL:${MINGW}>:ws2_32>)
 target_link_libraries(run-arena-registration-scan yaml-cpp)
