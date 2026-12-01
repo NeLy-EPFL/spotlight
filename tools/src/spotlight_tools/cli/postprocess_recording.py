@@ -235,38 +235,23 @@ def postprocess_recording_data(
     experiment_parameters_path = metadata_dir / "experiment_parameters.yaml"
     if params.with_muscle:
         raw_muscle_images_dir = recording_dir / "muscle_images/"
-    # Output
+    # Output. Outputs whose frames depend on the fly alignment are prefixed by it;
+    # the muscle outputs are only written with `with_muscle`.
+    prefix = "aligned" if params.align_fly else "fullsize"
     behavior_frames_metadata_path = processed_dir / "behavior_frames_metadata.csv"
     stage_trajectory_viz_path = processed_dir / "stage_trajectory.png"
-    processed_calcium_frames_dir = None
-    processed_fiducial_frames_dir = None
-    muscle_frames_metadata_path = None
-    overlay_samples_dir = None
-    fiducial_overlay_samples_dir = None
+    processed_behavior_video_path = processed_dir / f"{prefix}_behavior_video.mkv"
+    summary_video_path = processed_dir / f"{prefix}_summary_video.mp4"
+    alignment_metadata_path = None
     if params.align_fly:
-        processed_behavior_video_path = processed_dir / "aligned_behavior_video.mkv"
         alignment_metadata_path = processed_dir / "behavior_alignment_transforms.h5"
-        summary_video_path = processed_dir / "aligned_summary_video.mp4"
-        if params.with_muscle:
-            processed_calcium_frames_dir = processed_dir / "aligned_muscle_images/"
-            processed_fiducial_frames_dir = processed_dir / "aligned_fiducial_images/"
-            overlay_samples_dir = processed_dir / "aligned_2camera_overlay_samples/"
-            fiducial_overlay_samples_dir = (
-                processed_dir / "aligned_calcium_fiducial_overlay_samples/"
-            )
-    else:
-        processed_behavior_video_path = processed_dir / "fullsize_behavior_video.mkv"
-        alignment_metadata_path = None
-        summary_video_path = processed_dir / "fullsize_summary_video.mp4"
-        if params.with_muscle:
-            processed_calcium_frames_dir = processed_dir / "fullsize_muscle_images/"
-            processed_fiducial_frames_dir = processed_dir / "fullsize_fiducial_images/"
-            overlay_samples_dir = processed_dir / "fullsize_2camera_overlay_samples/"
-            fiducial_overlay_samples_dir = (
-                processed_dir / "fullsize_calcium_fiducial_overlay_samples/"
-            )
-    if params.with_muscle:
-        muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
+    muscle_frames_metadata_path = processed_dir / "muscle_frames_metadata.csv"
+    processed_calcium_frames_dir = processed_dir / f"{prefix}_muscle_images/"
+    processed_fiducial_frames_dir = processed_dir / f"{prefix}_fiducial_images/"
+    overlay_samples_dir = processed_dir / f"{prefix}_2camera_overlay_samples/"
+    fiducial_overlay_samples_dir = (
+        processed_dir / f"{prefix}_calcium_fiducial_overlay_samples/"
+    )
 
     if params.reuse_behavior_alignment:
         # Reuse previously computed behavior outputs; skip stage interpolation and the
