@@ -72,14 +72,15 @@ Each muscle frame is a pair of 16-bit TIFFs, one per muscle camera (`_calcium` a
 ## Step 4: Postprocessing
 
 ```bash
-postprocess-recording --recording-dir <save_dir>/
+postprocess-recording <save_dir>/
 ```
 
 The pipeline:
 1. Interpolates stage positions at behavior-frame timestamps.
-2. Unpacks behavior frames and encodes them into an H.264 video; merges per-frame timestamps into a single CSV.
-3. Runs SLEAP pose estimation, then rotates and crops each frame so the fly is centered on the thorax and upright, with its heading taken from the abdomen tip to the thorax (when `--align-fly`, the default). `--reuse-pose-estimation` reuses the keypoints of a previous run instead of running SLEAP again.
-4. Warps and aligns muscle frames to match (when `--with-muscle`): calcium frames go to `aligned_calcium_images/` and fiducial frames to `aligned_fiducial_images/` (`fullsize_*` without `--align-fly`), with the same file names. The fiducial frames are skipped if the homography has no `fiducial_to_calcium` (see [Camera homography](../developers_manual/camera_homography.md)). Muscle frames dropped mid-recording are detected from timestamp gaps, so later frames stay paired with the right behavior frames; the gaps left by the periodic muscle camera re-syncs are recognized because the behavior camera pauses too, and are not counted as drops.
-5. Generates a summary video for inspection (when `--make-visualizations`, the default). With `--with-muscle`, it also saves overlays of a sample of frames to check the homographies: behavior (red) with calcium (green) in `aligned_2camera_overlay_samples/`, and calcium (green) with fiducial (magenta) in `aligned_calcium_fiducial_overlay_samples/` (`fullsize_*` without `--align-fly`). Edges should coincide; colored fringes on one side mean a misalignment.
+2. Unpacks the behavior frames, localizes the fly in each with a small neural network, and rotates and crops each frame so the fly is centered on the thorax and upright (`--alignment.mode aligned`, the default). `fullsize` keeps the uncropped frames instead, and `both` saves both videos.
+3. Optionally runs 2D pose estimation on the cropped frames (`--pose2d.enabled`), then inverse kinematics (`--inverse-kinematics.enabled`) and a physics replay in FlyGym (`--physics-replay.enabled`).
+4. Warps the muscle frames onto the behavior frames, if the recording has any (`--muscle.mode auto`, the default): calcium frames to `aligned_calcium_images.h5` and fiducial frames to `aligned_fiducial_images.h5` (`fullsize_*` with `--alignment.mode fullsize`). The fiducial frames are skipped if the homography has no `fiducial_to_calcium` (see [Camera homography](../developers_manual/camera_homography.md)). Muscle frames dropped mid-recording are detected from timestamp gaps, so later frames stay paired with the right behavior frames; the gaps left by the periodic muscle camera re-syncs are recognized because the behavior camera pauses too, and are not counted as drops.
+5. Saves overlays of evenly spaced muscle frames (`--muscle.num-overlay-samples`, default 10) to check the homographies: behavior (red) with calcium (green) in `aligned_muscle_behavior_overlay_samples/`, and calcium (green) with fiducial (magenta) in `aligned_calcium_fiducial_overlay_samples/` (`fullsize_*` with `--alignment.mode fullsize`). Edges should coincide; colored fringes on one side mean a misalignment.
+6. Generates a summary video for inspection (`summary_video.mp4`; `--summary-video.enabled`, the default). Its muscle panel shows the calcium and fiducial frames in the same green/magenta overlay.
 
-Run `postprocess-recording --help` for full descriptions of the allowed options. Output is written to `<save_dir>/processed/`.
+Output is written to `<save_dir>/postprocessed/`. `--start-from` reruns the later stages on the outputs of a previous run. Run `postprocess-recording --help` for all options.
