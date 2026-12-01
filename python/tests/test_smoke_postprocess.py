@@ -10,15 +10,22 @@ import subprocess
 import sys
 from pathlib import Path
 
+import cv2
 import h5py
 import numpy as np
+import pandas as pd
 import pytest
+import yaml
 
 N_FRAMES = 30  # frames 0-27 (10 raw files x 3), see conftest.mini_recording_dir
+SYNC_RATIO = 6  # muscle_sync_ratio in the fixture's experiment_parameters.yaml
+N_MUSCLE_FRAMES = N_FRAMES // SYNC_RATIO
+MUSCLE_SHAPE = (256, 320)  # (height, width) of the synthetic muscle frames
+BEHAVIOR_SHAPE = (1984, 1472)
 
 
 def run_postprocess(
-    recording_dir: Path, *extra_args: str
+    recording_dir: Path, *extra_args: str, muscle_mode: str = "off"
 ) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
@@ -28,7 +35,7 @@ def run_postprocess(
             str(recording_dir),
             "--overwrite",
             "--muscle.mode",
-            "off",
+            muscle_mode,
             *extra_args,
         ],
         capture_output=True,
@@ -57,7 +64,7 @@ def test_smoke_no_muscle(mini_recording_dir: Path) -> None:
     postprocessed_dir = mini_recording_dir / "postprocessed"
     assert_nonempty_video(postprocessed_dir / "aligned_behavior_video.mp4")
     assert not (postprocessed_dir / "fullsize_behavior_video.mp4").exists()
-    assert not (postprocessed_dir / "aligned_muscle_images.h5").exists()
+    assert not (postprocessed_dir / "aligned_calcium_images.h5").exists()
     assert_valid_alignment_transforms(
         postprocessed_dir / "behavior_alignment_transforms.h5"
     )
@@ -90,3 +97,78 @@ def test_pose2d_requires_aligned_output(
     )
     assert result.returncode != 0
     assert "--pose2d.enabled requires" in result.stderr
+
+
+def add_synthetic_muscle_data(recording_dir: Path) -> None:
+    """Add synthetic calcium/fiducial frame pairs, their timing CSVs, the
+    muscle camera ROIs, and a homography calibration to a recording."""
+    rng = np.random.default_rng(0)
+    muscle_dir = recording_dir / "muscle_images"
+    muscle_dir.mkdir()
+    period_us = round(SYNC_RATIO / 396 * 1e6)
+    for i in range(N_MUSCLE_FRAMES):
+        stem = f"muscle_frame_{i:09d}"
+        for camera in ("calcium", "fiducial"):
+            image = rng.integers(1000, 3000, MUSCLE_SHAPE, dtype=np.uint16)
+            cv2.imwrite(str(muscle_dir / f"{stem}_{camera}.tif"), image)
+        acquired_time_us = 1_000_000 + i * period_us
+        pd.DataFrame({
+            "frame_id": [i, i],
+            "camera": ["calcium", "fiducial"],
+            "acquired_time_us": [acquired_time_us] * 2,
+            "received_time_us": [acquired_time_us + 1000] * 2,
+        }).to_csv(muscle_dir / f"{stem}.csv", index=False)
+
+    rois = {
+        camera: {"x": 0, "y": 0, "width": MUSCLE_SHAPE[1], "height": MUSCLE_SHAPE[0]}
+        for camera in ("calcium", "fiducial")
+    }
+    metadata_dir = recording_dir / "metadata"
+    (metadata_dir / "muscle_camera_roi.yaml").write_text(yaml.safe_dump(rois))
+    calcium_to_behavior = np.diag([
+        BEHAVIOR_SHAPE[1] / MUSCLE_SHAPE[1], BEHAVIOR_SHAPE[0] / MUSCLE_SHAPE[0], 1
+    ])
+    homography = {
+        "calcium_to_behavior": {"matrix": calcium_to_behavior.tolist()},
+        "behavior_to_calcium": {
+            "matrix": np.linalg.inv(calcium_to_behavior).tolist()
+        },
+        "fiducial_to_calcium": {"matrix": np.eye(3).tolist()},
+        "calcium_to_fiducial": {"matrix": np.eye(3).tolist()},
+        "metadata": {"muscle_camera_roi": rois},
+    }
+    (metadata_dir / "homography_parameters.yaml").write_text(
+        yaml.safe_dump(homography)
+    )
+
+
+@pytest.mark.parametrize(
+    ("alignment_mode", "frame_shape"),
+    [("aligned", (900, 900)), ("fullsize", BEHAVIOR_SHAPE)],
+)
+def test_smoke_with_muscle(
+    mini_recording_dir: Path, alignment_mode: str, frame_shape: tuple[int, int]
+) -> None:
+    """With two-camera muscle data, both cameras' frames are warped into
+    their own H5 files, one frame per muscle frame."""
+    add_synthetic_muscle_data(mini_recording_dir)
+    result = run_postprocess(
+        mini_recording_dir,
+        "--alignment.mode",
+        alignment_mode,
+        "--muscle.orphan-frames",
+        "0",
+        muscle_mode="on",
+    )
+    assert result.returncode == 0, result.stderr
+
+    postprocessed_dir = mini_recording_dir / "postprocessed"
+    for camera in ("calcium", "fiducial"):
+        name = f"{alignment_mode}_{camera}_images"
+        with h5py.File(postprocessed_dir / f"{name}.h5") as f:
+            assert f[name].shape == (N_MUSCLE_FRAMES, *frame_shape)
+            assert f[name][:].any()
+    metadata = pd.read_csv(postprocessed_dir / "muscle_frames_metadata.csv")
+    assert len(metadata) == N_MUSCLE_FRAMES
+    assert "differ from the ones the homography" not in result.stderr
+    assert_nonempty_video(postprocessed_dir / "summary_video.mp4")

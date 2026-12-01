@@ -387,8 +387,7 @@ def process_behavior_pipeline(
     output_pose2d_h5_path: Path | None,
     run_muscle: bool,
     muscle_mapping: MuscleBehaviorMapping | None,
-    output_muscle_h5_path: Path | None,
-    muscle_dataset_name: str | None,
+    output_muscle_h5_paths: dict[str, Path] | None,
     num_cpu_workers: int = -1,
     position_denoise_sigma: float = -1,
     heading_denoise_sigma: float = -1,
@@ -407,6 +406,10 @@ def process_behavior_pipeline(
     lookahead (see `pad_frames` below) is decoded and localized past each
     chunk's own end purely to give that smoothing real context at the chunk
     boundary, then discarded.
+
+    `output_muscle_h5_paths` maps each muscle camera to warp ("calcium",
+    and "fiducial" if `muscle_mapping.has_fiducial`) to its output H5 file,
+    whose dataset is named after the file.
 
     Returns a dict with `flipped_prob` (`(n_frames,)`, for visualization),
     `n_frames`, and whichever output paths were actually produced.
@@ -467,11 +470,13 @@ def process_behavior_pipeline(
         ]
         pose2d_model = load_pose_model(pose2d_checkpoint_path, device, half=device == "cuda")
 
-    muscle_writer = None
+    muscle_writers = {}
     if run_muscle:
-        muscle_writer = MuscleH5Writer(
-            output_muscle_h5_path, muscle_dataset_name, crop_dim, crop_dim
-        )
+        width, height = muscle_mapping.output_dim
+        muscle_writers = {
+            camera: MuscleH5Writer(path, path.stem, height, width)
+            for camera, path in output_muscle_h5_paths.items()
+        }
 
     # Every pseudo-BGR file on disk packs 3 consecutive monochrome behavior
     # frames (a recording-time IO optimization); n_frames counts the real,
@@ -606,20 +611,23 @@ def process_behavior_pipeline(
                 chunk_start + i: transform_matrices[chunk_start + i]
                 for i in range(len(chunk_frames))
             }
-            muscle_frames = warp_muscle_chunk(
-                muscle_mapping,
-                chunk_start,
-                chunk_end,
-                transforms_by_frame,
-                num_cpu_workers,
-            )
-            timers["muscle_warp"] += _tick() - t0
-            # Separate from the warp above: profiling found the HDF5 gzip
-            # write, not the cv2 warp, was the actual dominant cost here
-            # (see MuscleH5Writer's docstring).
-            t0 = _tick()
-            muscle_writer.append(muscle_frames)
-            timers["muscle_h5_write"] += _tick() - t0
+            for camera, muscle_writer in muscle_writers.items():
+                t0 = _tick()
+                muscle_frames = warp_muscle_chunk(
+                    muscle_mapping,
+                    chunk_start,
+                    chunk_end,
+                    transforms_by_frame,
+                    num_cpu_workers,
+                    camera=camera,
+                )
+                timers["muscle_warp"] += _tick() - t0
+                # Separate from the warp above: profiling found the HDF5 gzip
+                # write, not the cv2 warp, was the actual dominant cost here
+                # (see MuscleH5Writer's docstring).
+                t0 = _tick()
+                muscle_writer.append(muscle_frames)
+                timers["muscle_h5_write"] += _tick() - t0
 
         logger.info(f"Processed {chunk_end}/{n_frames} behavior frames")
 
@@ -642,9 +650,10 @@ def process_behavior_pipeline(
         logger.info(
             f"Fullsize video encode (writer.close()): {timers['fullsize_video_encode']:.1f}s"
         )
-    if muscle_writer is not None:
+    if muscle_writers:
         t0 = _tick()
-        muscle_writer.close()
+        for muscle_writer in muscle_writers.values():
+            muscle_writer.close()
         timers["muscle_h5_close"] = _tick() - t0
         logger.info(f"Muscle H5 close/flush: {timers['muscle_h5_close']:.1f}s")
 

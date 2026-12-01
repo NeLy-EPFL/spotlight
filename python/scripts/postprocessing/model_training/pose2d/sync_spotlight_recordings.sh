@@ -30,6 +30,8 @@ for genotype in $genotypes; do
         --exclude='muscle_images.zip' \
         --exclude='aligned_muscle_images/' \
         --exclude='aligned_muscle_images.h5' \
+        --exclude='aligned_calcium_images.h5' \
+        --exclude='aligned_fiducial_images.h5' \
         --exclude='.DS_Store' \
         "$NAS_ROOT/$genotype/" "$repo_root/$DEST_ROOT/$genotype/"
 done

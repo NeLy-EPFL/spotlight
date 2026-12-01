@@ -560,10 +560,10 @@ def _run_pipeline(
         params.summary_video.output_path or postprocessed_dir / "summary_video.mp4"
     )
 
-    muscle_dataset_name = (
-        "aligned_muscle_images" if write_aligned else "fullsize_muscle_images"
-    )
-    muscle_h5_path = postprocessed_dir / f"{muscle_dataset_name}.h5"
+    # Muscle frames are warped to the aligned crop if there is one, else fullsize
+    muscle_prefix = "aligned" if write_aligned else "fullsize"
+    calcium_h5_path = postprocessed_dir / f"{muscle_prefix}_calcium_images.h5"
+    fiducial_h5_path = postprocessed_dir / f"{muscle_prefix}_fiducial_images.h5"
 
     flipped_prob = None
     if params.start_from == "start":
@@ -577,6 +577,7 @@ def _run_pipeline(
         logger.info(f"STEP TIME stage_interp: {time.perf_counter() - t_step:.1f}s")
 
         muscle_mapping = None
+        muscle_h5_paths = None
         if run_muscle:
             t_step = time.perf_counter()
             logger.info("Planning muscle<->behavior frame mapping...")
@@ -614,6 +615,9 @@ def _run_pipeline(
                 muscle_mapping = restrict_mapping_to_frame_range(
                     muscle_mapping, file_start * 3, file_end * 3
                 )
+            muscle_h5_paths = {"calcium": calcium_h5_path}
+            if muscle_mapping.has_fiducial:
+                muscle_h5_paths["fiducial"] = fiducial_h5_path
             logger.info(
                 f"STEP TIME muscle_planning: {time.perf_counter() - t_step:.1f}s"
             )
@@ -642,8 +646,7 @@ def _run_pipeline(
             output_pose2d_h5_path=pose2d_h5_path,
             run_muscle=run_muscle,
             muscle_mapping=muscle_mapping,
-            output_muscle_h5_path=muscle_h5_path,
-            muscle_dataset_name=muscle_dataset_name,
+            output_muscle_h5_paths=muscle_h5_paths,
             num_cpu_workers=transform_workers,
             encode_mode=encode_mode,
             position_denoise_sigma=seconds_to_frames(
@@ -756,8 +759,8 @@ def _run_pipeline(
                 with_replay=params.physics_replay.enabled,
                 behavior_fps=behavior_fps,
                 flipped_prob=flipped_prob,
-                muscle_h5_path=muscle_h5_path if run_muscle else None,
-                muscle_dataset_name=muscle_dataset_name if run_muscle else None,
+                muscle_h5_path=calcium_h5_path if run_muscle else None,
+                muscle_dataset_name=calcium_h5_path.stem if run_muscle else None,
                 pose2d_h5_path=pose2d_h5_path,
                 inverse_kinematics_h5_path=inverse_kinematics_h5_path,
                 physics_replay_h5_path=physics_replay_h5_path,

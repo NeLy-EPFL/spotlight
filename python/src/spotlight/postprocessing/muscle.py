@@ -21,6 +21,7 @@ straight into a `postprocessing.io.MuscleH5Writer` instead of per-frame TIFFs.
 
 import logging
 from dataclasses import dataclass
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -64,6 +65,23 @@ class MuscleBehaviorMapping:
     output_dim: tuple[int, int]
     """(width, height) of the warped output, matching the behavior stream's
     own output (aligned crop_dim x crop_dim, or fullsize)."""
+
+    @property
+    def has_fiducial(self) -> bool:
+        """Whether the fiducial frames can be warped, i.e. whether the
+        calibration has a fiducial-to-calcium homography."""
+        return self.homography_mapper.H_fiducial2calcium is not None
+
+    def muscle_image_path(
+        self, index: int, camera: Literal["calcium", "fiducial"]
+    ) -> Path:
+        """Raw TIFF path of kept muscle frame `index` from `camera`."""
+        calcium_path = self.calcium_image_paths[index]
+        if camera == "calcium":
+            return calcium_path
+        return calcium_path.with_name(
+            calcium_path.name.replace("_calcium.tif", "_fiducial.tif")
+        )
 
 
 def get_behavior_muscle_sync_ratio(
@@ -380,6 +398,11 @@ def plan_muscle_behavior_mapping(
     )
     homography_mapper = HomographyMapper(homography_path)
     _warn_if_rois_differ(homography_mapper, muscle_camera_roi_path)
+    if homography_mapper.H_fiducial2calcium is None:
+        logger.warning(
+            f"{homography_path} has no fiducial_to_calcium homography; the fiducial "
+            "frames are not warped. Rerun fit-homography to add it."
+        )
 
     if num_orphan_muscle_frames is not None:
         first_muscle_frameid = num_orphan_muscle_frames
@@ -485,6 +508,7 @@ def warp_muscle_chunk(
     chunk_behavior_frame_end: int,
     alignment_transforms_by_behavior_frame: dict[int, np.ndarray],
     num_cpu_workers: int = -1,
+    camera: Literal["calcium", "fiducial"] = "calcium",
 ) -> np.ndarray:
     """Warp every muscle frame whose `corresponding_behavior_frame_id` falls
     in `[chunk_behavior_frame_start, chunk_behavior_frame_end)`, using this
@@ -493,8 +517,16 @@ def warp_muscle_chunk(
     frames, so their corresponding behavior frame is always within the
     current or an earlier chunk).
 
+    Fiducial frames are mapped to the calcium camera first, then to the
+    behavior camera (requires `mapping.has_fiducial`).
+
     Returns `(n, H, W)` uint16 (n may be 0 for chunks with no muscle frame).
     """
+    muscle2behavior_trans_mat = mapping.homography_mapper.H_calcium2beh
+    if camera == "fiducial":
+        muscle2behavior_trans_mat = (
+            muscle2behavior_trans_mat @ mapping.homography_mapper.H_fiducial2calcium
+        )
     idxs = np.nonzero(
         (mapping.corresponding_behavior_frame_id >= chunk_behavior_frame_start)
         & (mapping.corresponding_behavior_frame_id < chunk_behavior_frame_end)
@@ -507,11 +539,11 @@ def warp_muscle_chunk(
     parallel_mapper = Parallel(n_jobs=num_cpu_workers, backend="loky")
     results = parallel_mapper(
         delayed(warp_single_muscle_frame_to_behavior)(
-            mapping.homography_mapper.H_calcium2beh,
+            muscle2behavior_trans_mat,
             alignment_transforms_by_behavior_frame[
                 int(mapping.corresponding_behavior_frame_id[i])
             ],
-            mapping.calcium_image_paths[i],
+            mapping.muscle_image_path(i, camera),
             mapping.output_dim,
         )
         for i in idxs
