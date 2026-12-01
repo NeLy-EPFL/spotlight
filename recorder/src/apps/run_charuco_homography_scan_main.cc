@@ -48,12 +48,9 @@
 #include <opencv2/opencv.hpp>
 #include <spdlog/spdlog.h>
 
-namespace {
+#include "recorder/common/camera_session.h"
 
-std::shared_ptr<ProgramState> program_state = nullptr;
-std::unique_ptr<ArduinoCommunication> arduino_communication = nullptr;
-std::shared_ptr<BehaviorRecordingState> behavior_recording_state = nullptr;
-std::shared_ptr<MuscleRecordingState> muscle_recording_state = nullptr;
+namespace {
 
 volatile std::sig_atomic_t interrupt_requested = 0;
 
@@ -151,91 +148,15 @@ void run_charuco_homography_scan(
     muscle_rois.to_file(scan_root / "muscle_camera_roi.yaml");
 
     // ------------------------------------------------------------------
-    // Start camera acquisition threads
+    // Start the cameras and triggering (muscle imaging on, sync ratio 1).
+    // They are stopped when camera_session goes out of scope.
     // ------------------------------------------------------------------
-    program_state = std::make_shared<ProgramState>();
-    auto programmed_stop = std::make_shared<ProgrammedStop>();
-
-    behavior_recording_state = std::make_shared<BehaviorRecordingState>();
-    behavior_recording_state->latest_frame_holder =
-        std::make_shared<LatestFrame>();
-
-    spdlog::info("Starting behavior camera acquisition thread");
-    std::thread behavior_thread(
-        behavior_image_acquirer,
-        recorder_config,
-        behavior_recording_state,
-        program_state,
-        programmed_stop);
-
-    muscle_recording_state = std::make_shared<MuscleRecordingState>();
-
-    spdlog::info("Starting muscle camera acquisition thread");
-    std::thread muscle_thread(
-        muscle_image_acquirer,
-        muscle_rois,
-        recorder_config,
-        profile_dir.string(),
-        spdlog::get_level(),
-        muscle_recording_state,
-        program_state,
-        programmed_stop);
-
-    // ------------------------------------------------------------------
-    // Wait for both cameras to be ready
-    // ------------------------------------------------------------------
-    {
-        size_t retry = 0;
-        while (true) {
-            auto cam = behavior_recording_state->behavior_camera.load();
-            if (cam && cam->is_ready())
-                break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (++retry % 20 == 0)
-                spdlog::warn("Waiting for behavior camera to initialize...");
-        }
-        spdlog::info("Behavior camera ready");
-    }
-    {
-        size_t retry = 0;
-        while (!muscle_recording_state->muscle_camera.load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (++retry % 20 == 0)
-                spdlog::warn("Waiting for muscle camera to initialize...");
-        }
-        spdlog::info("Muscle camera ready");
-    }
-
-    // ------------------------------------------------------------------
-    // Start Arduino triggering with muscle imaging on
-    // ------------------------------------------------------------------
-    int muscle_num_lines_scanned =
-        muscle_recording_state->muscle_camera.load()->get_num_lines_scanned();
-    arduino_communication = initialize_triggering_with_default_params(
-        recorder_config,
-        muscle_num_lines_scanned,
-        /*sync_ratio=*/1,
-        /*muscle_imaging_on=*/true);
-
-    // ------------------------------------------------------------------
-    // Set up shutdown lambda
-    // ------------------------------------------------------------------
-    auto shutdown = [&]() {
-        program_state->to_quit.store(true);
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        if (auto cam = behavior_recording_state->behavior_camera.load()) {
-            cam->stop();
-            behavior_recording_state->behavior_camera.store(nullptr);
-        }
-        muscle_recording_state->muscle_camera.store(nullptr);
-        if (behavior_thread.joinable())
-            behavior_thread.join();
-        if (muscle_thread.joinable())
-            muscle_thread.join();
-        arduino_communication->stop_excitation();
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-        arduino_communication->stop_communication();
-    };
+    CameraSession camera_session(
+        recorder_config, profile_dir, muscle_rois, /*sync_ratio=*/1);
+    const std::shared_ptr<BehaviorRecordingState> &behavior_recording_state =
+        camera_session.behavior_recording_state();
+    const std::shared_ptr<MuscleRecordingState> &muscle_recording_state =
+        camera_session.muscle_recording_state();
 
     // ------------------------------------------------------------------
     // Live previews: one window per camera
@@ -429,7 +350,7 @@ void run_charuco_homography_scan(
                 spdlog::error(
                     "Stage move failed for ({:.2f}, {:.2f}): {}",
                     target_x, target_y, e.what());
-                shutdown();
+                cv::destroyAllWindows();
                 return;
             }
 
@@ -448,7 +369,6 @@ void run_charuco_homography_scan(
     // Cleanup
     // ------------------------------------------------------------------
     cv::destroyAllWindows();
-    shutdown();
 }
 
 int main(int argc, char **argv) {
@@ -505,7 +425,12 @@ int main(int argc, char **argv) {
 
     spdlog::set_level(log_level);
     std::filesystem::path profile_dir(expand_path(profile_dir_str));
-    run_charuco_homography_scan(profile_dir, manual_stage);
+    try {
+        run_charuco_homography_scan(profile_dir, manual_stage);
+    } catch (const std::exception &e) {
+        spdlog::critical("Fatal error: {}", e.what());
+        return 1;
+    }
     spdlog::info("Homography scan complete");
 
     return 0;
