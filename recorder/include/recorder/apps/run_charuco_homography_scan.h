@@ -17,19 +17,18 @@
 //    calcium, fiducial) are captured.
 //    In manual mode (-m), the stage is not driven: the user moves it by hand
 //    and presses Enter in a camera window to capture each position (q or ESC
-//    to finish).
+//    to finish). The file name then carries the position index as x and 0 as
+//    y, so fit_homography.py can still group frames by position.
 //    Each camera's live view is shown in its own window throughout.
-// 4. Images are saved to (position index {p} starting at 1):
+// 4. Images are saved to:
 //      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
-//          homography_scan_pos{p:03d}_frame{i}.jpg
+//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
 //      <profile_dir>/calibration/charuco_homography_scan/calcium_camera/
-//          homography_scan_pos{p:03d}_frame{i}.tif
+//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
 //      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
-//          homography_scan_pos{p:03d}_frame{i}.tif
-//    the muscle camera ROIs used to:
+//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
+//    and the muscle camera ROIs used to:
 //      <profile_dir>/calibration/charuco_homography_scan/muscle_camera_roi.yaml
-//    and, in a grid scan, the stage position of each index to:
-//      <profile_dir>/calibration/charuco_homography_scan/stage_positions.csv
 //
 // After the scan, run `fit_homography.py --profile-dir <profile_dir>` to fit
 // the homography model.

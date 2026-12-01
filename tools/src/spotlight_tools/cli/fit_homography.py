@@ -1,5 +1,3 @@
-import re
-
 import numpy as np
 import yaml
 import cv2
@@ -259,7 +257,7 @@ def visualize_exclusion_zone(
                 Patch(
                     facecolor=stage_to_color[stage],
                     edgecolor="black",
-                    label=stage,
+                    label=f"Stage ({stage[0]:.0f}, {stage[1]:.0f})",
                 )
                 for stage in stage_positions
             ]
@@ -271,7 +269,7 @@ def visualize_exclusion_zone(
                 loc="center",
                 fontsize=7,
                 ncol=5,
-                title="Stage Positions",
+                title="Stage Positions (x, y)",
                 title_fontsize=8,
             )
             legend_ax2.legend(
@@ -339,53 +337,35 @@ HOMOGRAPHY_PAIRS = [
 ]
 
 
-# Scan file name stem: homography_scan_pos{index:03d}_frame{i}
-SCAN_FILE_STEM = re.compile(r"homography_scan_(?P<position>pos\d+)_frame\d+")
-# Scan file name stem before position indices: homography_scan_x{x}_y{y}_frame{i}
-LEGACY_SCAN_FILE_STEM = re.compile(
-    r"homography_scan_(?P<position>x-?[\d.]+_y-?[\d.]+)_frame\d+"
-)
-
-
 def group_images_by_position(image_dir: Path, extension: str) -> dict:
     """
-    Group image paths by stage position, collecting all frames at each position.
+    Group image paths by stage position (x, y), collecting all frames at each position.
 
     Args:
         image_dir: Directory containing images
         extension: File extension (e.g., '.jpg', '.tif')
 
     Returns:
-        Dictionary mapping a position label (e.g. "pos001") -> list of image paths
+        Dictionary mapping (x, y) -> list of image paths
     """
-    image_paths = sorted(image_dir.glob(f"*{extension}"))
+    images_by_pos = {}
+    image_paths = sorted(list(image_dir.glob(f"*{extension}")))
+
     if len(image_paths) == 0:
         raise ValueError(f"No images with extension {extension} found in {image_dir}")
 
-    matches = [SCAN_FILE_STEM.fullmatch(path.stem) for path in image_paths]
-    if not all(matches):
-        return _group_legacy_images_by_position(image_dir, image_paths)
+    for img_path in image_paths:
+        # Expected filename: homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.ext
+        # parts[2] = "x{x}", parts[3] = "y{y}"
+        parts = img_path.stem.split("_")
+        stage_x = float(parts[2].replace("x", ""))
+        stage_y = float(parts[3].replace("y", ""))
+        stage_key = (stage_x, stage_y)
 
-    images_by_pos = {}
-    for path, match in zip(image_paths, matches):
-        images_by_pos.setdefault(match["position"], []).append(path)
-    return images_by_pos
+        if stage_key not in images_by_pos:
+            images_by_pos[stage_key] = []
+        images_by_pos[stage_key].append(img_path)
 
-
-def _group_legacy_images_by_position(image_dir: Path, image_paths: list) -> dict:
-    """`group_images_by_position` for scans whose file names carry the stage
-    position instead of a position index. Positions are labelled "x{x}_y{y}"."""
-    print(
-        f"Warning: {image_dir} uses the old scan file names "
-        "(homography_scan_x{x}_y{y}_frame{i}). Rerun run-charuco-homography-scan to "
-        "get the current format (homography_scan_pos{index}_frame{i})."
-    )
-    images_by_pos = {}
-    for path in image_paths:
-        match = LEGACY_SCAN_FILE_STEM.fullmatch(path.stem)
-        if match is None:
-            raise ValueError(f"Unexpected scan file name: {path}")
-        images_by_pos.setdefault(match["position"], []).append(path)
     return images_by_pos
 
 
@@ -527,7 +507,7 @@ def detect_corners_robustly(
 
 
 def process_stage_position(
-    stage_key: str,
+    stage_key: tuple,
     paths_by_camera: dict,
     visualization_dir: Path | None = None,
     noise_threshold_px: float = 1.0,
@@ -536,7 +516,7 @@ def process_stage_position(
     Process all frames at a single stage position, rejecting noisy detections.
 
     Args:
-        stage_key: Position label (see `group_images_by_position`)
+        stage_key: (x, y) stage position
         paths_by_camera: Camera name -> list of image paths at this position
         visualization_dir: Optional directory to save detection visualizations
         noise_threshold_px: Maximum allowed deviation from median detection (pixels)
@@ -579,7 +559,7 @@ def process_stage_position(
 
     # Visualize median detections if requested
     if visualization_dir is not None:
-        viz_name = f"{stage_key}.png"
+        viz_name = f"pos_x{stage_key[0]}_y{stage_key[1]}.png"
         for camera, detection in detections.items():
             viz_dir = visualization_dir / CAMERAS[camera].folder
             viz_dir.mkdir(parents=True, exist_ok=True)

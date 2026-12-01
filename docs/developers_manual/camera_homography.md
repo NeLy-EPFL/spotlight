@@ -51,14 +51,15 @@ At each position, the program waits for the stage to settle (200 ms, then drops
 `<profile>/calibration/charuco_homography_scan/`:
 
 ```
-behavior_camera/homography_scan_pos{p}_frame{i}.jpg
-calcium_camera/homography_scan_pos{p}_frame{i}.tif
-fiducial_camera/homography_scan_pos{p}_frame{i}.tif
-muscle_camera_roi.yaml                                 (ROIs used for the scan)
-stage_positions.csv                                    (grid scan only)
+behavior_camera/homography_scan_x{x}_y{y}_frame{i}.jpg
+calcium_camera/homography_scan_x{x}_y{y}_frame{i}.tif
+fiducial_camera/homography_scan_x{x}_y{y}_frame{i}.tif
+muscle_camera_roi.yaml                                  (ROIs used for the scan)
 ```
 
-`{p}` is the position index (`001`, `002`, ...). In a grid scan, `stage_positions.csv` records the stage position (mm) of each index; the fit itself only needs the index. The scan clears old images before starting. `fit-homography` still reads scans from before this naming, whose file names carry the stage position (`homography_scan_x{x}_y{y}_frame{i}`), and warns about the old format.
+`{x}` and `{y}` are the stage position in mm. In manual mode, the stage position is
+unknown: `{x}` is the position index and `{y}` is 0. The scan clears old images
+before starting.
 
 ### Step 2 — Fit the homographies
 
