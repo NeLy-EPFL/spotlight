@@ -2,6 +2,7 @@ import numpy as np
 import yaml
 import cv2
 import tyro
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Callable, NamedTuple
 from pathlib import Path
@@ -102,9 +103,7 @@ def visualize_exclusion_zone(
         # use jet but make sure uses the whole range of colors
         stage_colors = plt.cm.jet(np.linspace(0, 1, n_stages))
 
-    stage_to_color = {
-        stage: stage_colors[i] for i, stage in enumerate(stage_positions)
-    }
+    stage_to_color = {stage: stage_colors[i] for i, stage in enumerate(stage_positions)}
 
     for camera in matching_data[stage_positions[0]]["cameras"]:
         # Collect all corner IDs and their detections across all stage positions
@@ -112,9 +111,9 @@ def visualize_exclusion_zone(
 
         for stage_key, data in matching_data.items():
             cam_data = data["cameras"][camera]
-            corners_by_id = cam_data["corners_by_id"]
-            median_corners = cam_data["median_corners"]
-            median_ids = cam_data["median_ids"].flatten()
+            corners_by_id = cam_data.corners_by_id
+            median_corners = cam_data.median_corners
+            median_ids = cam_data.median_ids.flatten()
 
             # Process each corner ID
             for idx, corner_id in enumerate(median_ids):
@@ -370,12 +369,48 @@ def group_images_by_position(image_dir: Path, extension: str) -> dict:
     return images_by_pos
 
 
+@dataclass
+class CameraDetection:
+    """ChArUco detections of one camera at one stage position.
+
+    All coordinates are in the saved images' pixel coordinates, even if the
+    camera sees the board mirrored (see `detect_corners_robustly`).
+    """
+
+    # Denoised position of each corner, by corner ID: the median of the per-frame
+    # detections close to the median-image detection. Used for fitting.
+    positions: dict[int, np.ndarray]
+    # Whether the board was detected on horizontally flipped frames
+    mirrored: bool
+    # Per-frame detections of each corner, by corner ID
+    corners_by_id: dict[int, list[np.ndarray]]
+    # Detection in the median image, as returned by `CharucoBoard.detect_corners`
+    median_corners: np.ndarray
+    median_ids: np.ndarray
+    median_markers: tuple
+    median_marker_ids: np.ndarray
+    # Total number of per-frame detections, and the distances to the median-image
+    # detection of the rejected ones
+    total_detections: int
+    rejected_distances: list[float]
+    # Preprocessed median image, kept only until it is visualized
+    median_image: np.ndarray | None
+
+
+def _flip_x(points: np.ndarray, width: int) -> np.ndarray:
+    """Map points (x in the last axis' first entry) to a horizontally flipped
+    image of the given width, or back."""
+    flipped = np.array(points, copy=True)
+    flipped[..., 0] = width - 1 - flipped[..., 0]
+    return flipped
+
+
 def detect_corners_robustly(
     charuco_board,
     camera: str,
     paths: list,
     noise_threshold_px: float,
-) -> dict | None:
+) -> CameraDetection | None:
     """
     Detect ChArUco corners in all frames of one camera at one stage position,
     rejecting per-frame detections that deviate from the median-image detection.
@@ -383,25 +418,22 @@ def detect_corners_robustly(
     A camera may see the board mirrored (e.g. through an extra mirror in the
     light path). Mirrored markers mostly fail to decode, and the few that do get
     wrong IDs, so detection runs on whichever orientation of the frames finds
-    more corners. The returned ``positions`` are always in the coordinates of the
-    saved images; the other entries are in the orientation used for detection.
+    more corners. The results are then mapped back to the saved images'
+    coordinates, so the caller never needs to know about the flip.
 
     Returns:
-        Dictionary with the median-image detection, all per-frame detections by
-        corner ID, the denoised corner positions, whether the frames were
-        mirrored, and rejection statistics; or None if the median-image
-        detection failed.
+        The detections, or None if the median-image detection failed.
     """
-    detector_camera = CAMERAS[camera].detector
-    frames = [CAMERAS[camera].load_frame(path) for path in paths]
+    spec = CAMERAS[camera]
+    frames = [spec.load_frame(path) for path in paths]
 
     # Detect corners in the preprocessed median frame, as saved and mirrored
     median_image = preprocess_image(np.median(frames, axis=0).astype(np.uint8))
     median_detection = charuco_board.detect_corners(
-        median_image, camera=detector_camera, subpixel_refinement=True
+        median_image, camera=spec.detector, subpixel_refinement=True
     )
     mirrored_detection = charuco_board.detect_corners(
-        cv2.flip(median_image, 1), camera=detector_camera, subpixel_refinement=True
+        cv2.flip(median_image, 1), camera=spec.detector, subpixel_refinement=True
     )
 
     def num_corners(detection):
@@ -410,7 +442,6 @@ def detect_corners_robustly(
     mirrored = num_corners(mirrored_detection) > num_corners(median_detection)
     if mirrored:
         frames = [cv2.flip(frame, 1) for frame in frames]
-        median_image = cv2.flip(median_image, 1)
         median_detection = mirrored_detection
     median_corners, median_ids, median_markers, median_marker_ids = median_detection
     if median_ids is None or len(median_ids) == 0:
@@ -421,7 +452,7 @@ def detect_corners_robustly(
     corners_by_id = {corner_id: [] for corner_id in median_ids_flat}
     for frame in frames:
         corners, ids, _, _ = charuco_board.detect_corners(
-            preprocess_image(frame), camera=detector_camera, subpixel_refinement=True
+            preprocess_image(frame), camera=spec.detector, subpixel_refinement=True
         )
         if ids is None:
             continue
@@ -450,24 +481,29 @@ def detect_corners_robustly(
     if len(positions) == 0:
         return None
 
-    # Map mirrored positions back to the saved images' coordinates
+    # Map everything detected on flipped frames back to the saved images
     if mirrored:
         width = median_image.shape[1]
-        for corner_id, (x, y) in positions.items():
-            positions[corner_id] = np.array([width - 1 - x, y])
+        positions = {i: _flip_x(pos, width) for i, pos in positions.items()}
+        corners_by_id = {
+            i: [_flip_x(det, width) for det in dets]
+            for i, dets in corners_by_id.items()
+        }
+        median_corners = _flip_x(median_corners, width)
+        median_markers = tuple(_flip_x(marker, width) for marker in median_markers)
 
-    return {
-        "positions": positions,
-        "mirrored": mirrored,
-        "corners_by_id": corners_by_id,
-        "median_image": median_image,
-        "median_corners": median_corners,
-        "median_ids": median_ids,
-        "median_markers": median_markers,
-        "median_marker_ids": median_marker_ids,
-        "total_detections": total_detections,
-        "rejected_distances": rejected_distances,
-    }
+    return CameraDetection(
+        positions=positions,
+        mirrored=mirrored,
+        corners_by_id=corners_by_id,
+        median_corners=median_corners,
+        median_ids=median_ids,
+        median_markers=median_markers,
+        median_marker_ids=median_marker_ids,
+        total_detections=total_detections,
+        rejected_distances=rejected_distances,
+        median_image=median_image,
+    )
 
 
 def process_stage_position(
@@ -507,8 +543,8 @@ def process_stage_position(
         src, dst = pair.src, pair.dst
         if src not in detections or dst not in detections:
             continue
-        src_positions = detections[src]["positions"]
-        dst_positions = detections[dst]["positions"]
+        src_positions = detections[src].positions
+        dst_positions = detections[dst].positions
         common_ids = sorted(set(src_positions) & set(dst_positions))
         if len(common_ids) < 4:
             print(
@@ -528,11 +564,11 @@ def process_stage_position(
             viz_dir = visualization_dir / CAMERAS[camera].folder
             viz_dir.mkdir(parents=True, exist_ok=True)
             fig = visualize_charuco_detection(
-                detection["median_image"],
-                detection["median_corners"],
-                detection["median_ids"],
-                detection["median_markers"],
-                detection["median_marker_ids"],
+                detection.median_image,
+                detection.median_corners,
+                detection.median_ids,
+                detection.median_markers,
+                detection.median_marker_ids,
                 camera,
             )
             fig.savefig(viz_dir / viz_name, dpi=300, bbox_inches="tight")
@@ -540,7 +576,7 @@ def process_stage_position(
 
     # Drop the images, which are only needed for the visualization above
     for detection in detections.values():
-        del detection["median_image"]
+        detection.median_image = None
 
     matching_data_dict = {
         "matches": matches,
@@ -636,15 +672,21 @@ def gather_matching_corners(
         stage_key: data for stage_key, data in results if stage_key is not None
     }
 
-    # Report cameras that see the board mirrored
+    # Report cameras that see the board mirrored. Mirroring comes from the optics,
+    # so it must be the same at all positions; otherwise detection went wrong.
     for camera in cameras:
         num_mirrored = sum(
-            data["cameras"][camera]["mirrored"] for data in matching_data.values()
+            data["cameras"][camera].mirrored for data in matching_data.values()
         )
+        if 0 < num_mirrored < len(matching_data):
+            raise ValueError(
+                f"The {camera} camera sees the board mirrored at only "
+                f"{num_mirrored}/{len(matching_data)} positions. Check the "
+                "detections with --visualize-detections."
+            )
         if num_mirrored > 0:
             print(
-                f"{camera.capitalize()} camera sees the board mirrored at "
-                f"{num_mirrored}/{len(matching_data)} positions (detected on "
+                f"{camera.capitalize()} camera sees the board mirrored (detected on "
                 "flipped images; homographies use the saved image coordinates)"
             )
 
@@ -652,13 +694,12 @@ def gather_matching_corners(
     print("\n=== Noise Rejection Statistics ===")
     for camera in cameras:
         total = sum(
-            data["cameras"][camera]["total_detections"]
-            for data in matching_data.values()
+            data["cameras"][camera].total_detections for data in matching_data.values()
         )
         distances = [
             dist
             for data in matching_data.values()
-            for dist in data["cameras"][camera]["rejected_distances"]
+            for dist in data["cameras"][camera].rejected_distances
         ]
         rejected = len(distances)
 
@@ -675,9 +716,7 @@ def gather_matching_corners(
     return matching_data
 
 
-def compute_homography_from_matches(
-    matching_data: dict, pair: HomographyPair
-) -> tuple:
+def compute_homography_from_matches(matching_data: dict, pair: HomographyPair) -> tuple:
     """
     Compute homography matrix from matching corners across multiple images.
 
@@ -700,9 +739,7 @@ def compute_homography_from_matches(
     all_src_pts = np.array(all_src_pts)
     all_dst_pts = np.array(all_dst_pts)
 
-    print(
-        f"Total {pair.src}/{pair.dst} matching corners collected: {len(all_src_pts)}"
-    )
+    print(f"Total {pair.src}/{pair.dst} matching corners collected: {len(all_src_pts)}")
 
     # Compute homography using RANSAC
     H, inliers = cv2.findHomography(
