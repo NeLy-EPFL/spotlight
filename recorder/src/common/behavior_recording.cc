@@ -22,7 +22,8 @@ void behavior_image_acquirer(
         frame_grabber_trigger_line,
         recorder_config.get_parameter<bool>("behavior_camera", "rotate_180"),
         recorder_config.get_parameter<int>(
-            "behavior_camera", "analog_base_gain_db"));
+            "behavior_camera", "analog_base_gain_db"),
+        get_behavior_camera_digital_gain(recorder_config));
     // Publish for the other threads; keep a local handle for this thread's hot
     // loop so it doesn't pay an atomic load per frame.
     behavior_recording_state->behavior_camera.store(behavior_camera);
