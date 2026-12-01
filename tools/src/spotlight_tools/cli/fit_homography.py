@@ -308,13 +308,13 @@ class CameraSpec(NamedTuple):
     load_frame: Callable[[Path], np.ndarray]  # reads a frame as 8-bit grayscale
 
 
-# Cameras captured by run-charuco-homography-scan. "muscle" is the calcium
-# camera; its folder keeps the name used before the fiducial camera was added.
+# Cameras captured by run-charuco-homography-scan. The two muscle cameras
+# (calcium and fiducial) share the muscle camera detector parameters.
 CAMERAS = {
     "behavior": CameraSpec(
         "behavior_camera", ".jpg", "behavior_camera", load_behavior_frame
     ),
-    "muscle": CameraSpec("muscle_camera", ".tif", "muscle_camera", load_muscle_frame),
+    "calcium": CameraSpec("calcium_camera", ".tif", "muscle_camera", load_muscle_frame),
     "fiducial": CameraSpec(
         "fiducial_camera", ".tif", "muscle_camera", load_muscle_frame
     ),
@@ -332,8 +332,8 @@ class HomographyPair(NamedTuple):
 
 
 HOMOGRAPHY_PAIRS = [
-    HomographyPair("behavior", "muscle", "behavior_to_muscle", "muscle_to_behavior"),
-    HomographyPair("fiducial", "muscle", "fiducial_to_calcium", "calcium_to_fiducial"),
+    HomographyPair("behavior", "calcium", "behavior_to_calcium", "calcium_to_behavior"),
+    HomographyPair("fiducial", "calcium", "fiducial_to_calcium", "calcium_to_fiducial"),
 ]
 
 
@@ -587,20 +587,61 @@ def process_stage_position(
     return stage_key, matching_data_dict
 
 
+def find_camera_dirs(calibration_image_dir: Path) -> dict[str, Path]:
+    """
+    Find the scan image directory of each camera. The fiducial camera is skipped
+    (with a warning) if the scan predates it.
+
+    Returns:
+        Dictionary mapping camera name -> image directory
+    """
+    camera_dirs = {}
+    for camera, spec in CAMERAS.items():
+        camera_dir = calibration_image_dir / spec.folder
+        if camera == "calcium" and not camera_dir.exists():
+            camera_dir = _find_legacy_calcium_dir(calibration_image_dir)
+        if camera_dir.exists():
+            camera_dirs[camera] = camera_dir
+        elif camera == "fiducial":
+            print(
+                f"Warning: {camera_dir} does not exist (scan predates the fiducial "
+                "camera). Skipping the fiducial homography."
+            )
+        else:
+            raise FileNotFoundError(
+                f"Directory {camera_dir} does not exist. Run calibration scan first."
+            )
+    return camera_dirs
+
+
+def _find_legacy_calcium_dir(calibration_image_dir: Path) -> Path:
+    """Return the calcium camera's image directory in scans that predate the
+    fiducial camera, where it is called "muscle_camera", if it exists (otherwise
+    the current one)."""
+    legacy_dir = calibration_image_dir / "muscle_camera"
+    if not legacy_dir.exists():
+        return calibration_image_dir / CAMERAS["calcium"].folder
+    print(
+        f"Warning: {calibration_image_dir} has the calcium camera images in the old "
+        "muscle_camera/ folder (now calcium_camera/). Rerun "
+        "run-charuco-homography-scan to get the current layout."
+    )
+    return legacy_dir
+
+
 def gather_matching_corners(
-    calibration_image_dir: Path,
+    camera_dirs: dict[str, Path],
     visualization_dir: Path | None = None,
     num_workers: int = -1,
     noise_threshold_px: float = 1.0,
 ) -> dict:
     """
-    Gather matching ChArUco corners from the behavior, calcium (muscle), and
-    fiducial camera images. Groups multiple frames at the same stage position and
-    rejects noisy detections. The fiducial camera is skipped if the scan predates
-    it.
+    Gather matching ChArUco corners from the behavior, calcium, and fiducial camera
+    images. Groups multiple frames at the same stage position and rejects noisy
+    detections.
 
     Args:
-        calibration_image_dir: Directory containing calibration images
+        camera_dirs: Image directory of each camera (see `find_camera_dirs`)
         visualization_dir: Optional directory to save detection visualizations
         num_workers: Number of parallel workers (-1 for all CPUs)
         noise_threshold_px: Maximum allowed deviation from median detection (pixels)
@@ -608,21 +649,7 @@ def gather_matching_corners(
     Returns:
         Dictionary with stage positions as keys and matching corners as values
     """
-    cameras = []
-    for camera, spec in CAMERAS.items():
-        folder = spec.folder
-        if (calibration_image_dir / folder).exists():
-            cameras.append(camera)
-        elif camera == "fiducial":
-            print(
-                f"Warning: {calibration_image_dir / folder} does not exist (scan "
-                "predates the fiducial camera). Skipping the fiducial homography."
-            )
-        else:
-            raise FileNotFoundError(
-                f"Directory {calibration_image_dir / folder} does not exist. "
-                "Run calibration scan first."
-            )
+    cameras = list(camera_dirs)
 
     # Clean visualization directories if they exist (to avoid confusion with old visualizations)
     if visualization_dir is not None:
@@ -636,9 +663,7 @@ def gather_matching_corners(
     # Group images by stage position
     print("Grouping images by stage position...")
     by_pos = {
-        camera: group_images_by_position(
-            calibration_image_dir / CAMERAS[camera].folder, CAMERAS[camera].extension
-        )
+        camera: group_images_by_position(camera_dirs[camera], CAMERAS[camera].extension)
         for camera in cameras
     }
 
@@ -763,7 +788,7 @@ def visualize_homography_quality(
     output_path: Path,
     n_points_to_show: int = 500,
     src_name: str = "behavior",
-    dst_name: str = "muscle",
+    dst_name: str = "calcium",
 ) -> None:
     """Visualize the quality of the homography fit from the src_name camera
     (behavior_pts) to the dst_name camera (muscle_pts)."""
@@ -963,8 +988,8 @@ def fit_homography(
     noise_threshold_px: float = 1.0,
 ) -> None:
     """
-    Fit homography transformations between the behavior and calcium (muscle)
-    cameras and between the fiducial and calcium cameras using a ChArUco board.
+    Fit homography transformations between the behavior and calcium cameras and
+    between the fiducial and calcium cameras using a ChArUco board.
     Processes multiple frames at each stage position and rejects noisy detections.
 
     Args:
@@ -995,9 +1020,10 @@ def fit_homography(
         visualization_dir = profile_dir / "calibration/charuco_detection"
         visualization_dir.mkdir(parents=True, exist_ok=True)
     # Gather matching corners
+    camera_dirs = find_camera_dirs(calibration_image_dir)
     print("Detecting ChArUco corners in image groups...")
     matching_data = gather_matching_corners(
-        calibration_image_dir,
+        camera_dirs,
         visualization_dir=visualization_dir,
         num_workers=num_workers,
         noise_threshold_px=noise_threshold_px,
@@ -1013,13 +1039,10 @@ def fit_homography(
 
     # Image sizes (width, height) and muscle camera ROIs at scan time. The
     # homographies are only valid for recordings with the same ROIs.
-    cameras = list(next(iter(matching_data.values()))["cameras"])
+    cameras = list(camera_dirs)
     image_sizes = {}
-    for camera in cameras:
-        spec = CAMERAS[camera]
-        sample_path = next(
-            (calibration_image_dir / spec.folder).glob(f"*{spec.extension}")
-        )
+    for camera, camera_dir in camera_dirs.items():
+        sample_path = next(camera_dir.glob(f"*{CAMERAS[camera].extension}"))
         height, width = cv2.imread(str(sample_path), cv2.IMREAD_UNCHANGED).shape[:2]
         image_sizes[camera] = [width, height]
 
@@ -1037,7 +1060,7 @@ def fit_homography(
     homography_results = {
         "metadata": {
             "description": "Homography transformations between the behavior, "
-            "calcium (muscle), and fiducial cameras",
+            "calcium, and fiducial cameras",
             "created": datetime.now().isoformat(timespec="seconds"),
             "num_stage_positions": len(matching_data),
             "num_total_frames": total_frames,

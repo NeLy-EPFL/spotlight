@@ -59,7 +59,7 @@ _imwrite_compression_params = [cv2.IMWRITE_TIFF_COMPRESSION, 5]
 def warp_all_muscle_frames_to_behavior(
     *,
     raw_muscle_images_dir: Path,
-    transformed_muscle_images_output_dir: Path,
+    transformed_calcium_images_output_dir: Path,
     transformed_fiducial_images_output_dir: Path,
     experiment_parameters_path: Path,
     processed_behavior_frame_metadata_path: Path,
@@ -89,7 +89,7 @@ def warp_all_muscle_frames_to_behavior(
 
     Args:
         raw_muscle_images_dir: Directory containing raw muscle TIFF files.
-        transformed_muscle_images_output_dir: Directory for output calcium frames.
+        transformed_calcium_images_output_dir: Directory for output calcium frames.
         transformed_fiducial_images_output_dir: Directory for output fiducial frames,
             named like the calcium frames.
         experiment_parameters_path: Path to ``experiment_parameters.yaml``.
@@ -119,7 +119,7 @@ def warp_all_muscle_frames_to_behavior(
 
     # Check if output path suggests alignment status consistent with `align_fly`
     check_output_path_against_alignment_flag(
-        transformed_muscle_images_output_dir, align_fly
+        transformed_calcium_images_output_dir, align_fly
     )
 
     # Get behavior-muscle sync ratio
@@ -174,7 +174,7 @@ def warp_all_muscle_frames_to_behavior(
     behavior_group_df = stage_pos_df_at_muscle_frames
 
     # Check if we have all the muscle images
-    muscle_image_paths = _filter_muscle_frames_by_availability(
+    calcium_image_paths = _filter_muscle_frames_by_availability(
         raw_muscle_images_dir,
         behavior_group_df,
         missing_muscle_frames_tolerance,
@@ -184,7 +184,7 @@ def warp_all_muscle_frames_to_behavior(
     # Read each kept muscle frame's timestamps once (reused for drop detection just below
     # and for the metadata CSV at the end).
     muscle_acquired_time_us, muscle_received_time_us = _read_muscle_frame_times(
-        muscle_image_paths
+        calcium_image_paths
     )
 
     # Detect muscle exposures dropped mid-recording and map each muscle frame to its
@@ -216,7 +216,7 @@ def warp_all_muscle_frames_to_behavior(
             "behavior recording.",
             int((~keep).sum()),
         )
-        muscle_image_paths = [p for p, k in zip(muscle_image_paths, keep) if k]
+        calcium_image_paths = [p for p, k in zip(calcium_image_paths, keep) if k]
         muscle_acquired_time_us = muscle_acquired_time_us[keep]
         muscle_received_time_us = muscle_received_time_us[keep]
         slots = slots[keep]
@@ -235,7 +235,7 @@ def warp_all_muscle_frames_to_behavior(
     else:
         ident_transform = np.eye(2, 3)
         alignment_transforms = np.repeat(
-            ident_transform[None, :, :], len(muscle_image_paths), axis=0
+            ident_transform[None, :, :], len(calcium_image_paths), axis=0
         )
         width, height, _ = get_video_info(processed_behavior_video_path)
         output_dim = (width, height)
@@ -247,8 +247,8 @@ def warp_all_muscle_frames_to_behavior(
     # Fiducial frames are warped like the calcium frames, mapped first to the calcium
     # camera and then to the behavior camera.
     outputs = [(
-        "_calcium.tif", homography_mapper.H_muscle2beh,
-        transformed_muscle_images_output_dir,
+        "_calcium.tif", homography_mapper.H_calcium2beh,
+        transformed_calcium_images_output_dir,
     )]
     if homography_mapper.H_fiducial2calcium is None:
         logger.warning(
@@ -258,13 +258,13 @@ def warp_all_muscle_frames_to_behavior(
     else:
         outputs.append((
             "_fiducial.tif",
-            homography_mapper.H_muscle2beh @ homography_mapper.H_fiducial2calcium,
+            homography_mapper.H_calcium2beh @ homography_mapper.H_fiducial2calcium,
             transformed_fiducial_images_output_dir,
         ))
     input_kwargs = []
     for suffix, muscle2behavior_trans_mat, output_dir in outputs:
         output_dir.mkdir(parents=True, exist_ok=True)
-        for i, calcium_path in enumerate(muscle_image_paths):
+        for i, calcium_path in enumerate(calcium_image_paths):
             input_kwargs.append({
                 "muscle2behavior_trans_mat": muscle2behavior_trans_mat,
                 "behavior_alignment_trans_mat": alignment_transforms[i],
@@ -650,13 +650,13 @@ def _detect_dropped_muscle_frames(
     return slots, int(running)
 
 
-def _read_muscle_frame_times(muscle_image_paths):
-    """Read ``(acquired_time_us, received_time_us)`` for each calcium muscle frame
+def _read_muscle_frame_times(calcium_image_paths):
+    """Read ``(acquired_time_us, received_time_us)`` for each calcium frame
     from its sidecar CSV (shared with the fiducial frame, one row per camera),
-    returned as two int64 arrays aligned with ``muscle_image_paths``."""
+    returned as two int64 arrays aligned with ``calcium_image_paths``."""
     acquired, received = [], []
-    for muscle_path in muscle_image_paths:
-        metadata_path = str(muscle_path).replace("_calcium.tif", ".csv")
+    for calcium_path in calcium_image_paths:
+        metadata_path = str(calcium_path).replace("_calcium.tif", ".csv")
         frame_df = pd.read_csv(metadata_path)
         frame_ds = frame_df[frame_df["camera"] == "calcium"].iloc[0]
         acquired.append(int(frame_ds["acquired_time_us"]))
@@ -697,11 +697,11 @@ def _filter_muscle_frames_by_availability(
 
     # Check if each expected frame is among the frames found, starting from
     # first_frameid to skip orphan frames at the start of the recording.
-    muscle_image_paths = []
+    calcium_image_paths = []
     num_expected_frames = stage_pos_df_at_muscle_frames.shape[0]
     for frameid in range(first_frameid, num_expected_frames + first_frameid):
         if frameid in _muscle_paths_by_frameid:
-            muscle_image_paths.append(_muscle_paths_by_frameid[frameid])
+            calcium_image_paths.append(_muscle_paths_by_frameid[frameid])
             continue
         # Frame missing. If we have run past the last muscle frame on disk, the
         # recording has simply ended -> stop cleanly. A gap *before* the last
@@ -716,7 +716,7 @@ def _filter_muscle_frames_by_availability(
         )
         raise RuntimeError("Dataset is incomplete.")
 
-    num_muscle_frames = len(muscle_image_paths)
+    num_muscle_frames = len(calcium_image_paths)
     num_missing = num_expected_frames - num_muscle_frames
     # Split the shortfall into the part the orphan skip accounts for and the rest. The two
     # cameras record about the same number of frames and are stopped together, so the
@@ -748,7 +748,7 @@ def _filter_muscle_frames_by_availability(
             f"the stop signal at slightly different times."
         )
 
-    return muscle_image_paths
+    return calcium_image_paths
 
 
 def _load_alignment_transform_metadata(
@@ -993,7 +993,7 @@ def match_behavior_frameid_to_muscle_frameid(
 #         processed_behavior_frame_metadata_path=recording_dir / "processed/behavior_frames_metadata.csv",
 #         behavior_alignment_metadata_path=recording_dir / "processed/behavior_alignment_transforms.h5",
 #         raw_muscle_images_dir=recording_dir / "muscle_images/",
-#         transformed_muscle_images_output_dir=recording_dir / "processed/muscle_images/",
+#         transformed_calcium_images_output_dir=recording_dir / "processed/muscle_images/",
 #         muscle_metadata_output_path=recording_dir / "processed/muscle_frames_metadata.csv",
 #     )
 #     # fmt: on

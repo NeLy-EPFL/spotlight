@@ -23,8 +23,8 @@
 // 4. Images are saved to:
 //      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
 //          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
-//      <profile_dir>/calibration/charuco_homography_scan/muscle_camera/
-//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif   (calcium)
+//      <profile_dir>/calibration/charuco_homography_scan/calcium_camera/
+//          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
 //      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
 //          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
 //    and the muscle camera ROIs used to:

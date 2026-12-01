@@ -23,8 +23,8 @@
  * 4. Images are saved to:
  *      <profile_dir>/calibration/charuco_homography_scan/behavior_camera/
  *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.jpg
- *      <profile_dir>/calibration/charuco_homography_scan/muscle_camera/
- *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif   (calcium)
+ *      <profile_dir>/calibration/charuco_homography_scan/calcium_camera/
+ *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
  *      <profile_dir>/calibration/charuco_homography_scan/fiducial_camera/
  *          homography_scan_x{x:.2f}_y{y:.2f}_frame{i}.tif
  *    and the muscle camera ROIs used to:
@@ -128,13 +128,13 @@ void run_charuco_homography_scan(
     std::filesystem::path scan_root =
         profile_dir / "calibration/charuco_homography_scan";
     std::filesystem::path beh_out = scan_root / "behavior_camera";
-    // The calcium camera keeps the "muscle_camera" folder name that
-    // fit_homography.py has always read.
-    std::filesystem::path mus_out = scan_root / "muscle_camera";
+    std::filesystem::path cal_out = scan_root / "calcium_camera";
     std::filesystem::path fid_out = scan_root / "fiducial_camera";
     reset_output_dir(beh_out);
-    reset_output_dir(mus_out);
+    reset_output_dir(cal_out);
     reset_output_dir(fid_out);
+    // Calcium camera folder of scans from before the fiducial camera was added
+    std::filesystem::remove_all(scan_root / "muscle_camera");
     spdlog::info(
         "Output directories prepared: {}", scan_root.string());
 
@@ -223,13 +223,13 @@ void run_charuco_homography_scan(
             uint64_t beh_time = behavior_recording_state->latest_frame_holder
                                     ->get_latest_frame_data()
                                     .received_time;
-            uint64_t mus_time = muscle_recording_state->latest_calcium_frame_holder
+            uint64_t cal_time = muscle_recording_state->latest_calcium_frame_holder
                                     ->get_latest_frame_data()
                                     .received_time;
             wait_for_next_frame(
                 behavior_recording_state->latest_frame_holder, beh_time);
             wait_for_next_frame(
-                muscle_recording_state->latest_calcium_frame_holder, mus_time);
+                muscle_recording_state->latest_calcium_frame_holder, cal_time);
         }
         spdlog::debug(
             "Position ({:.2f}, {:.2f}): dropped {} settling frames",
@@ -240,7 +240,7 @@ void run_charuco_homography_scan(
             uint64_t beh_time = behavior_recording_state->latest_frame_holder
                                     ->get_latest_frame_data()
                                     .received_time;
-            uint64_t mus_time = muscle_recording_state->latest_calcium_frame_holder
+            uint64_t cal_time = muscle_recording_state->latest_calcium_frame_holder
                                     ->get_latest_frame_data()
                                     .received_time;
             uint64_t fid_time = muscle_recording_state->latest_fiducial_frame_holder
@@ -249,14 +249,14 @@ void run_charuco_homography_scan(
 
             FrameData beh_frame = wait_for_next_frame(
                 behavior_recording_state->latest_frame_holder, beh_time);
-            FrameData mus_frame = wait_for_next_frame(
-                muscle_recording_state->latest_calcium_frame_holder, mus_time);
+            FrameData cal_frame = wait_for_next_frame(
+                muscle_recording_state->latest_calcium_frame_holder, cal_time);
             FrameData fid_frame = wait_for_next_frame(
                 muscle_recording_state->latest_fiducial_frame_holder, fid_time);
 
-            cv::Mat beh_img, mus_img, fid_img;
+            cv::Mat beh_img, cal_img, fid_img;
             reorient_behavior_image(beh_frame.image, beh_img);
-            reorient_muscle_image(mus_frame.image, mus_img);
+            reorient_muscle_image(cal_frame.image, cal_img);
             reorient_muscle_image(fid_frame.image, fid_img);
 
             // fit_homography.py parses x and y from this name to group frames
@@ -268,7 +268,7 @@ void run_charuco_homography_scan(
             cv::imwrite(
                 (beh_out / (stem + ".jpg")).string(), beh_img, jpeg_params);
             cv::imwrite(
-                (mus_out / (stem + ".tif")).string(), mus_img);
+                (cal_out / (stem + ".tif")).string(), cal_img);
             cv::imwrite(
                 (fid_out / (stem + ".tif")).string(), fid_img);
 
