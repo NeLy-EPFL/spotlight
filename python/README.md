@@ -11,7 +11,7 @@ Offline Python tools for the Spotlight recording system:
 ```bash
 # Install (uv recommended). `uv sync` alone installs only the
 # lightweight arena/calibration tools (spotlight); postprocessing
-# (spotlight.postprocessing: torch, quickik, sleap, ...) is a separate
+# (spotlight.postprocessing: torch, flexik, sleap, ...) is a separate
 # extra so it doesn't weigh down a plain calibration-only install:
 cd python/
 uv sync                          # arena/calibration tools only

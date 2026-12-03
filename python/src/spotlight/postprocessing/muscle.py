@@ -31,6 +31,7 @@ from joblib import Parallel, delayed
 from pathlib import Path
 
 from spotlight.calibration import HomographyMapper
+from spotlight.postprocessing.io import read_muscle_image
 
 
 # Muscle<->behavior frame correspondence. Once the orphan muscle frames captured
@@ -229,9 +230,7 @@ def _count_leading_orphan_muscle_frames(
 
     prev = None
     for i, frame_id in enumerate(sorted_ids):
-        im = cv2.imread(str(paths_by_id[frame_id]), cv2.IMREAD_UNCHANGED).astype(
-            np.float32
-        )
+        im = read_muscle_image(paths_by_id[frame_id]).astype(np.float32)
         if (
             prev is not None
             and _diff_spatial_autocorrelation(prev, im) > autocorr_threshold
@@ -489,7 +488,7 @@ def warp_single_muscle_frame_to_behavior(
     """Apply composed muscle->behavior homography + behavior alignment
     transform to one raw muscle frame. Returns the warped uint16 image
     (never written to disk directly; callers append it to a `MuscleH5Writer`)."""
-    in_image = cv2.imread(str(input_path), cv2.IMREAD_UNCHANGED)
+    in_image = read_muscle_image(input_path)
 
     if muscle2behavior_trans_mat.shape == (2, 3):
         muscle2behavior_trans_mat = np.vstack([muscle2behavior_trans_mat, [0, 0, 1]])

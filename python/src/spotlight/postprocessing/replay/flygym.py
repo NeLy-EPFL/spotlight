@@ -11,7 +11,7 @@ forces, since the IK fit never observes it directly either (see
 
 The fly/world setup and DOF reorder below use the same tuned CPU-replay
 values (actuator gain, adhesion, tarsal stiffness) validated against this
-same QuickIK-solved body plan.
+same FlexIK-solved body plan.
 
 The camera and restart-on-fall logic are ported from `poseforge`'s own
 `production/spotlight/neuromechfly_replay.py`: the camera's world pose is
@@ -79,7 +79,7 @@ def build_dof_reorder_index(
     Both use the same `"{parent}-{child}-{axis}"` naming (verified to align
     exactly, including sign convention, since the body plan was exported
     from this same FlyGym model; see
-    `flygym/scripts/export_model_for_quickik.py`).
+    `flygym/scripts/export_model_for_flexik.py`).
 
     Args:
         dof_names: DOF names in `ik_dofangles_rad`'s order (see

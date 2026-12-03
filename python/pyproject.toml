@@ -50,12 +50,12 @@ postprocessing = [
     "onnx>=1.22.0",
     "onnxscript>=0.7.1",
 
-    # invkin: QuickIK-based IK/FK fit. replay: CPU FlyGym physics replay of
+    # invkin: FlexIK-based IK/FK fit. replay: CPU FlyGym physics replay of
     # the solved joint angles for the QA video's row-2 replay panel. Both
     # are imported lazily (only once --inverse-kinematics.enabled /
     # --physics-replay.enabled is actually used), so this extra is only
     # needed for those two stages, not the rest of postprocessing.
-    "quickik",
+    "flexik==0.1.0",
     "flygym",
 
     # QA video: matplotlib is in the base deps already (calibration needs
@@ -64,11 +64,14 @@ postprocessing = [
     "cmasher>=1.9,<2.0",
     "vidgear==0.3.4",
     "parallel-video-io==0.1.9",
+
+    # Raw muscle TIFFs: some recordings are ZSTD-compressed, which
+    # opencv-python cannot read (see postprocessing.io.read_muscle_image)
+    "tifffile>=2025.1",
+    "imagecodecs>=2025.1",
 ]
 
 [tool.uv.sources]
-# Rust/PyO3 inverse kinematics solver
-quickik = { path = "../../quickik/python", editable = true }
 # CPU physics replay for the QA video's row-2 panel
 flygym = { path = "../../flygym", editable = true }
 # Pinned to a CUDA 12.6 build (not plain PyPI's default, currently CUDA 13),

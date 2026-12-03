@@ -6,6 +6,7 @@ from typing import Literal
 
 import h5py
 import numpy as np
+import tifffile
 
 
 def find_files_per_frame_by_suffix(
@@ -42,6 +43,13 @@ def find_files_per_frame_by_suffix(
     )
 
     return sorted_files_by_frame
+
+
+def read_muscle_image(path: Path) -> np.ndarray:
+    """Read a raw muscle TIFF. Uses tifffile (with imagecodecs) instead of
+    OpenCV because some recordings have ZSTD-compressed TIFFs, which
+    opencv-python cannot decode."""
+    return tifffile.imread(path)
 
 
 class MuscleH5Writer:

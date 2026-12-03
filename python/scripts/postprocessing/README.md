@@ -1,12 +1,12 @@
 # Inverse kinematics
 
-`src/spotlight/postprocessing/invkin/` fits [QuickIK](../../../../quickik)
+`src/spotlight/postprocessing/invkin/` fits [FlexIK](https://github.com/NeLy-EPFL/FlexIK)
 to this project's 2D pose predictions (see
 `scripts/postprocessing/model_training/pose2d/`) and renders QA clips of
 the fit:
 
 - `solve_ik.solve_ik`: takes one trial's dense pose `.h5` (see
-  `pose2d.io_utils.save_pose_h5`), fits IK/FK per frame via QuickIK
+  `pose2d.io_utils.save_pose_h5`), fits IK/FK per frame via FlexIK
   (skipping frames the localization model flagged as flipped or with low
   2D-pose confidence), and saves a dense per-frame `inverse_kinematics.h5`
   (see `invkin.io_utils.save_kinematics_h5`).
@@ -24,11 +24,11 @@ alongside them in `invkin/`.
 
 `solve_ik` fits the NeuroMechFly body plan; its JSON export
 (`src/spotlight/assets/inverse_kinematics/neuromechfly_ypr_legs.json`) is generated once via
-`../flygym/scripts/export_model_for_quickik.py` (writes to the current
+`../flygym/scripts/export_model_for_flexik.py` (writes to the current
 directory):
 
 ```sh
-cd python/src/spotlight/assets && uv run python ../../../../../flygym/scripts/export_model_for_quickik.py
+cd python/src/spotlight/assets && uv run python ../../../../../flygym/scripts/export_model_for_flexik.py
 ```
 
 ## SLURM scripts
@@ -50,7 +50,7 @@ Tuning notes kept for the record:
 
 - Per-joint observation weights (`invkin.neuromechfly.
   base_observation_weight`) and `neutral_weight` were tuned empirically;
-  `neutral_weight` settled on 0.2 for production. That was with QuickIK's
+  `neutral_weight` settled on 0.2 for production. That was with FlexIK's
   old `SequenceSolver` API; its neutral prior is the same as the current
   `SolverConfig.add_dof_neutral_prior`, and with the DOF smoothness prior
   off (the default), the port reproduces the old fits (median joint-angle

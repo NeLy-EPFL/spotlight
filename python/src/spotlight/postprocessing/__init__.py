@@ -1,7 +1,7 @@
 """
 spotlight.postprocessing: full offline processing pipeline for recordings
 (behavior/localization alignment, pose2d, muscle warping, inverse kinematics, QA
-video). Needs the heavy ML/IK stack (torch, quickik, sleap, ...); the
+video). Needs the heavy ML/IK stack (torch, flexik, sleap, ...); the
 lighter `spotlight` (calibration, arena registration) doesn't depend
 on this package at all, so it can be installed and run without any of this.
 
@@ -40,7 +40,7 @@ try:
 except ImportError as e:
     raise ImportError(
         'spotlight.postprocessing requires the "postprocessing" extra '
-        "(torch, quickik, sleap, and other heavy inference/training "
+        "(torch, flexik, sleap, and other heavy inference/training "
         "dependencies), which isn't installed. Install it with "
         "`uv sync --extra postprocessing` (from the `python/` directory), "
         "or `pip install '.[postprocessing]'`."

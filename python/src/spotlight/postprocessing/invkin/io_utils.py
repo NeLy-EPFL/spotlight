@@ -23,7 +23,7 @@ mismatch_mask                (n_frames,) bool: IK was attempted, its
                               gate reads this directly rather than
                               recomputing it.
 attrs: keypoint_order (list[str]), dof_names (list[str]),
-    neutral_weight (float), smoothness_weight (float, QuickIK's DOF
+    neutral_weight (float), smoothness_weight (float, FlexIK's DOF
     smoothness prior; absent from files written before it existed, read as
     0), n_restarts (int, frames whose fit restarted from the neutral pose
     was kept, see `neuromechfly.solve_period_ik`; absent from files written

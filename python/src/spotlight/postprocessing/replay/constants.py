@@ -9,7 +9,7 @@ actually does.
 # step makes the contact-rich leg/ground dynamics numerically unstable.
 PHYSICS_TIMESTEP = 1e-4  # seconds
 
-# Validated against this same QuickIK-solved body plan.
+# Validated against this same FlexIK-solved body plan.
 DEFAULT_ACTUATOR_GAIN = 75.0  # uN*mm/rad (FlyGym's own "kp" position-actuator gain)
 DEFAULT_ADHESION_GAIN = 12.0  # uN
 DEFAULT_TARSAL_STIFFNESS = 8.0

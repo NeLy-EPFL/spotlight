@@ -206,7 +206,7 @@ class Pose2DParams:
 
 @dataclass
 class InverseKinematicsParams:
-    """Fit inverse kinematics (QuickIK) from the 2D pose. Requires
+    """Fit inverse kinematics (FlexIK) from the 2D pose. Requires
     `--pose2d.enabled`."""
 
     enabled: bool = False
@@ -217,7 +217,7 @@ class InverseKinematicsParams:
     relative path is under the recording's `postprocessed/` directory."""
 
     # Literal defaults (`invkin.neuromechfly`'s `NEUTRAL_WEIGHT`/
-    # `SMOOTHNESS_WEIGHT`): that module needs quickik, imported only if IK runs.
+    # `SMOOTHNESS_WEIGHT`): that module needs flexik, imported only if IK runs.
     dof_prior_weight: float = 0.2
     """IK solver's pull toward the body plan's neutral pose. Higher trusts
     the neutral pose over the observed keypoints more."""
@@ -709,7 +709,7 @@ def _run_pipeline(
         except ImportError as e:
             raise SystemExit(
                 "--inverse-kinematics.enabled requires the postprocessing "
-                "extra's IK dependencies (quickik). Install with "
+                "extra's IK dependencies (flexik). Install with "
                 "`uv sync --extra postprocessing` (from `python/`)."
             ) from e
         solve_ik(

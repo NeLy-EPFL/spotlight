@@ -1,4 +1,4 @@
-"""Fit inverse kinematics (QuickIK) to one trial's dense 2D pose predictions
+"""Fit inverse kinematics (FlexIK) to one trial's dense 2D pose predictions
 (`pose2d.h5`, see `pose2d.io_utils.save_pose_h5`) and save the fit as
 `inverse_kinematics.h5` (see `invkin.io_utils`'s module docstring): one row
 per frame of the whole trial, no period/segment concept. Curating "which
@@ -14,7 +14,7 @@ SAME proxy used to pseudo-label that model's own training data) is below
 enough that fitting IK to it isn't meaningful, independent of any downstream
 mismatch-based quality check. This is a per-frame attempt/skip decision, not
 exposed as a period in the output: IK still runs one contiguous good
-stretch at a time internally (QuickIK's `SequentialSolver` warm-starts
+stretch at a time internally (FlexIK's `SequentialSolver` warm-starts
 frame-to-frame, so a stretch's solve shouldn't warm-start off an unrelated
 stretch across a skipped run; see `solve_period_ik`'s own docstring), but
 those stretch boundaries are never written anywhere.
@@ -26,7 +26,7 @@ saved alongside the fit for the QA video to use directly (see
 itself, only marks which frames are trustworthy enough to show.
 
 Fits the NeuroMechFly body plan (see `../flygym/scripts/
-export_model_for_quickik.py`) via QuickIK's `SequentialSolver` with an
+export_model_for_flexik.py`) via FlexIK's `SequentialSolver` with an
 orthographic XY projection (see `invkin.neuromechfly.
 solve_period_ik`). Only the 30 leg SLEAP nodes are used as real
 observations; "Th" (thorax) never is (see `solve_period_ik`'s own
@@ -195,7 +195,7 @@ def solve_ik(
             `postprocessed/` has the alignment transforms, stage positions,
             and metadata (see `invkin.mapping`).
         body_plan_path: Body-plan JSON (see
-            `../flygym/scripts/export_model_for_quickik.py`).
+            `../flygym/scripts/export_model_for_flexik.py`).
         neutral_weight: Prior weight pulling each DOF toward the body plan's
             neutral pose (see `invkin.neuromechfly.NEUTRAL_WEIGHT`'s comment
             for how the default was chosen).

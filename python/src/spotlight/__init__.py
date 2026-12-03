@@ -1,6 +1,6 @@
 """
 spotlight: lightweight calibration/arena tools for the Spotlight
-setup, with no heavy ML dependencies (no torch/quickik/sleap). The full
+setup, with no heavy ML dependencies (no torch/flexik/sleap). The full
 recording-postprocessing pipeline (behavior/localization alignment, pose2d,
 muscle warping, IK, QA video) is the separate `spotlight.postprocessing`
 package, which depends on this one but not vice versa, so installing
