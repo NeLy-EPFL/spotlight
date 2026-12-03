@@ -94,11 +94,4 @@ recording as `metadata/homography_parameters.yaml`. If the file is missing while
 muscle imaging is enabled, the GUI asks for confirmation before recording, and the
 recorder logs an error.
 
-`postprocess-recording --with-muscle` warps the calcium frames with
-`calcium_to_behavior` from that snapshot, or from `--homography-path` if given (e.g.
-to apply a newer calibration), and the fiducial frames with `calcium_to_behavior`
-composed with `fiducial_to_calcium`. Overlays of sample frames
-(`*_2camera_overlay_samples/` and `*_calcium_fiducial_overlay_samples/` in
-`processed/`) show whether each homography still matches the setup. It warns if the recording's
-`metadata/muscle_camera_roi.yaml` differs from the ROIs the homography was fitted
-with.
+`postprocess-recording` warps the calcium frames with `calcium_to_behavior` from that snapshot, or from `--muscle.homography-path` if given (e.g. to apply a newer calibration), and the fiducial frames with `calcium_to_behavior` composed with `fiducial_to_calcium`. Overlays of sample frames (`*_muscle_behavior_overlay_samples/` and `*_calcium_fiducial_overlay_samples/` in `postprocessed/`) show whether each homography still matches the setup. It warns if the recording's `metadata/muscle_camera_roi.yaml` differs from the ROIs the homography was fitted with.
