@@ -45,8 +45,11 @@ echo "[$(date)] Assigned to lines [$start_line, $end_line) of the manifest"
 tmp_basedir=$(mktemp -d)
 trap 'rm -rf "$tmp_basedir"' EXIT
 
+# Read the trials up front: reading the manifest in the loop itself would let
+# anything inside it that reads stdin (e.g. ffmpeg) eat part of the manifest
+mapfile -t trial_dirs < <(sed -n "${start_line},$(( end_line - 1 ))p" "$MANIFEST_FILE")
 n_failed=0
-while IFS= read -r trial_dir; do
+for trial_dir in "${trial_dirs[@]}"; do
     tmp_dir=$(mktemp -d -p "$tmp_basedir")
 
     echo "[$(date)] Preparing inputs for $trial_dir"
@@ -81,7 +84,7 @@ while IFS= read -r trial_dir; do
         n_failed=$(( n_failed + 1 ))
     fi
     rm -rf "$tmp_dir"
-done < <(sed -n "${start_line},$(( end_line - 1 ))p" "$MANIFEST_FILE")
+done
 
 echo "[$(date)] All trials processed, $n_failed failed"
 (( n_failed == 0 ))
