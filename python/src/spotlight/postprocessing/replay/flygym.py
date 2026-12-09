@@ -15,12 +15,13 @@ same FlexIK-solved body plan.
 
 The camera and restart-on-fall logic are ported from `poseforge`'s own
 `production/spotlight/neuromechfly_replay.py`: the camera's world pose is
-computed explicitly every physics step and written directly into
-`mj_data.cam_xpos`/`cam_xmat` (not a mocap-driven child camera or FlyGym's
-own tracking-camera modes, both of which either stay world-fixed or couple
-orientation to the fly's full pose, pitch/roll included), so its height,
-elevation, and roll stay exactly fixed and only its azimuth (about world Z)
-tracks the fly's own heading: the fly's apparent orientation never
+computed explicitly every frame and set as the pose of the mocap body the
+camera is mounted on (FlyGym's renderer recomputes all geometry from `qpos`
+and mocap poses, so writing `mj_data.cam_xpos`/`cam_xmat` directly has no
+effect; FlyGym's own tracking-camera modes would couple orientation to the
+fly's full pose, pitch/roll included), so its height, elevation, and roll
+stay exactly fixed and only its azimuth (about world Z) tracks the fly's
+own heading: the fly's apparent orientation never
 changes on screen, only the ground/background moves as it walks, matching
 this file's own `visualize.py` panel's 3D-reconstruction camera. If the fly
 tips over past `fall_tilt_threshold_deg`, its physics state (not the
@@ -150,13 +151,12 @@ def quat_yaw(quat: np.ndarray) -> float:
 def compute_camera_pose(
     fly_xy: np.ndarray, azimuth_rad: float
 ) -> tuple[np.ndarray, np.ndarray]:
-    """World position and rotation matrix for the orbiting camera.
+    """World position and orientation for the orbiting camera.
 
-    Computed explicitly every frame and written directly into
-    `mj_data.cam_xpos`/`cam_xmat` (see `replay_period`), rather than
-    derived from MuJoCo's own body-kinematics machinery. This keeps camera
-    height, elevation, and roll (about its own viewing axis) exactly fixed:
-    only azimuth (position around the fly, about world Z) varies.
+    Computed explicitly every frame and set as the camera mount's mocap
+    pose (see `replay_period`). This keeps camera height, elevation, and
+    roll (about its own viewing axis) exactly fixed: only azimuth (position
+    around the fly, about world Z) varies.
 
     Args:
         fly_xy: `(2,)`, the fly's current thorax (x, y) position, mm.
@@ -164,7 +164,7 @@ def compute_camera_pose(
 
     Returns:
         camera_pos: `(3,)` world position, mm.
-        cam_xmat: `(9,)`, row-major flattened world rotation matrix.
+        camera_quat: `(4,)` world orientation, (w, x, y, z) quaternion.
     """
     elevation_rad = np.radians(ORBIT_CAM_ELEVATION_DEG)
     horizontal_distance_mm = ORBIT_CAM_DISTANCE_MM * np.cos(elevation_rad)
@@ -184,8 +184,10 @@ def compute_camera_pose(
     xyaxes = compute_lookat_xyaxes(camera_pos, target_pos)
     right, true_up = np.array(xyaxes[:3]), np.array(xyaxes[3:])
     z_axis = np.cross(right, true_up)
-    cam_xmat = np.column_stack([right, true_up, z_axis]).flatten()
-    return camera_pos, cam_xmat
+    camera_xmat = np.column_stack([right, true_up, z_axis]).flatten()
+    camera_quat = np.empty(4)
+    mj.mju_mat2Quat(camera_quat, camera_xmat)
+    return camera_pos, camera_quat
 
 
 def build_fly_and_world(
@@ -203,10 +205,9 @@ def build_fly_and_world(
     Returns:
         fly: The configured fly.
         world: A `FlatGroundWorld` with `fly` spawned on it.
-        orbit_cam: Camera element, for `Simulation.set_renderer`. Its
-            compiled pos/quat are placeholders, overwritten every frame
-            (see `compute_camera_pose`/`replay_period`); only `fovy` is
-            actually used from the compiled spec.
+        orbit_cam: Camera element, for `Simulation.set_renderer`. It is
+            mounted on a mocap body whose pose is set every frame (see
+            `compute_camera_pose`/`replay_period`).
     """
     fly = NeuroMechFly()
     skeleton = Skeleton(
@@ -232,9 +233,8 @@ def build_fly_and_world(
     world.mjcf_root.material("grid").texrepeat = [texrepeat, texrepeat]
     world.add_fly(fly, SPAWN_POSITION, SPAWN_ROTATION)
     set_tarsal_joint_stiffness(world, fly, tarsal_stiffness)
-    orbit_cam = world.mjcf_root.worldbody.add_camera(
-        name="orbitcam", pos=(0.0, 0.0, 1.0), fovy=ORBIT_CAM_FOVY_DEG
-    )
+    camera_mount = world.mjcf_root.worldbody.add_body(name="orbitcam_mount", mocap=True)
+    orbit_cam = camera_mount.add_camera(name="orbitcam", fovy=ORBIT_CAM_FOVY_DEG)
     return fly, world, orbit_cam
 
 
@@ -397,6 +397,7 @@ def replay_period(
 
     neutral_keyframe_id = mj.mj_name2id(sim.mj_model, mj.mjtObj.mjOBJ_KEY, "neutral")
     cam_id = mj.mj_name2id(sim.mj_model, mj.mjtObj.mjOBJ_CAMERA, orbit_cam.name)
+    mocap_id = sim.mj_model.body_mocapid[sim.mj_model.cam_bodyid[cam_id]]
     thorax_idx = fly.get_bodysegs_order().index(THORAX_SEGMENT)
     fall_up_z_threshold = np.cos(np.radians(fall_tilt_threshold_deg))
 
@@ -409,25 +410,22 @@ def replay_period(
         fall_up_z_threshold, neutral_keyframe_id, max_restarts,
     )  # fmt: skip
     for step_idx, (thorax_quat, body_pos) in enumerate(steps):
-        # Render exactly once per control step, using this step's final
-        # pose. `render_as_needed`'s own fps-based timing gate (meant for
-        # playback-speed-scaled video, not a strict one-frame-per-input-row
-        # mapping) can silently fire a different number of times than
-        # `target_angles.shape[0]` whenever `control_freq_hz` doesn't evenly
-        # divide `PHYSICS_TIMESTEP` (e.g. 396 Hz doesn't divide 1e4 Hz), so
-        # force it here instead of trusting that gate.
+        # One frame per control step: the renderer's frame clock fires at
+        # `output_fps=control_freq_hz` with half a physics step of
+        # tolerance, which absorbs control steps that are a physics step
+        # shorter or longer when `control_freq_hz` doesn't divide the
+        # physics rate (e.g. 396 Hz). The assert below checks this.
         if camera_azimuth_rad is None:
             azimuth_rad = quat_yaw(thorax_quat) + np.radians(
                 ORBIT_CAM_AZIMUTH_OFFSET_DEG
             )
         else:
             azimuth_rad = camera_azimuth_rad[step_idx]
-        camera_pos, cam_xmat = compute_camera_pose(
+        camera_pos, camera_quat = compute_camera_pose(
             body_pos[thorax_idx, :2], azimuth_rad
         )
-        sim.mj_data.cam_xpos[cam_id] = camera_pos
-        sim.mj_data.cam_xmat[cam_id] = cam_xmat
-        sim.renderer._last_render_time_sec = -np.inf
+        sim.mj_data.mocap_pos[mocap_id] = camera_pos
+        sim.mj_data.mocap_quat[mocap_id] = camera_quat
         sim.render_as_needed()
 
     rendered = sim.renderer.frames[orbit_cam.name]
