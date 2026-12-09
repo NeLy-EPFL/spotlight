@@ -102,6 +102,7 @@ fit-arena-registration = "spotlight.arena.cli.fit_arena_registration:main"
 visualize-stage-trajectory = "spotlight.arena.cli.visualize_stage_trajectory:main"
 fit-homography = "spotlight.calibration.cli.fit_homography:main"
 postprocess-recording = "spotlight.postprocessing.cli.postprocess_recording:main"
+postprocess-on-scitas = "spotlight.postprocessing.cli.postprocess_on_scitas:main"
 
 [build-system]
 requires = ["setuptools>=78", "wheel"]

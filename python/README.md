@@ -31,6 +31,7 @@ postprocess-recording ~/data/spotlight/20250613-fly1b-002/
 | `fit-arena-registration` | `src/spotlight/arena/cli/fit_arena_registration.py` | Fit registration model from scan images. |
 | `fit-homography` | `src/spotlight/calibration/cli/fit_homography.py` | Fit the camera homographies from a scan. |
 | `postprocess-recording` | `src/spotlight/postprocessing/cli/postprocess_recording.py` | Full postprocessing pipeline. |
+| `postprocess-on-scitas` | `src/spotlight/postprocessing/cli/postprocess_on_scitas.py` | Interactively write a SLURM array job that runs `postprocess-recording` on every recording in a manifest. |
 | `visualize-stage-trajectory` | `src/spotlight/arena/cli/visualize_stage_trajectory.py` | Plot stage XY path. |
 | *(run directly)* | `scripts/tools/set_up_arenas.py` | Regenerate every bundled arena's config assets from its `arena_spec.pdf`. |
 

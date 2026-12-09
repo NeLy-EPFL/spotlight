@@ -84,3 +84,11 @@ The pipeline:
 6. Generates a summary video for inspection (`summary_video.mp4`; `--summary-video.enabled`, the default). Its muscle panel shows the calcium and fiducial frames in the same green/magenta overlay.
 
 Output is written to `<save_dir>/postprocessed/`. `--start-from` reruns the later stages on the outputs of a previous run. Run `postprocess-recording --help` for all options.
+
+To postprocess many recordings on a SLURM cluster (e.g. SCITAS), list their directories in a manifest file (one per line), then run:
+
+```bash
+postprocess-on-scitas manifest.txt [postprocess-recording options...]
+```
+
+It checks the recordings, asks how to split the work into jobs and what resources to request, and writes a job array script and a copy of the manifest to a work directory; check the script and submit it with `sbatch` yourself. Each recording is processed on the compute node's local disk: data folders that only exist as zip files (`metadata.zip`, `behavior_images.zip`, etc.) are decompressed there, and the resulting `postprocessed/` replaces the one in the recording directory. Recordings that fail are listed in `failed_trials.txt` in the work directory, which can be used as the manifest for a rerun.
