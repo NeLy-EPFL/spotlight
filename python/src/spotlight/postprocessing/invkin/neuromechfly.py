@@ -19,22 +19,12 @@ from pathlib import Path
 import flexik
 import numpy as np
 
-# Swept 0.01 (FlexIK's own NeuroMechFly example, 10x its library default)
-# through 0.5 against this project's rendered 3D reconstructions (mismatch
-# rejection off, so a bad fit shows up instead of being dropped): 0.5/0.25
-# stay stable and plausible throughout; 0.1 shows occasional single-frame
-# outliers; 0.05 bends a mid-leg unrealistically in every frame; 0.01
-# collapses into tangled poses (the underconstrained-observation failure
-# mode FlexIK's own docs warn about). 0.2 is tighter than 0.25 while
-# staying clear of the 0.1 cutoff. (Swept with FlexIK's old
-# `SequenceSolver(neutral_weight=...)`, whose neutral prior is the same as
-# the current `SolverConfig.add_dof_neutral_prior`.)
-NEUTRAL_WEIGHT = 0.2
+from spotlight.postprocessing.invkin.constants import (
+    NEUTRAL_WEIGHT,
+    SMOOTHNESS_WEIGHT,
+    UPRIGHT_WEIGHT,
+)
 
-# Pull of each DOF toward its value in the previous frame
-# (`SolverConfig.add_dof_smoothness_prior`); 0 disables it, as in FlexIK's
-# old API, which had no smoothness prior.
-SMOOTHNESS_WEIGHT = 0.0
 # The root's up axis in its own frame, and world up (z up in both).
 BODY_UP = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 WORLD_UP = np.array([0.0, 0.0, 1.0], dtype=np.float32)
@@ -214,7 +204,7 @@ def solve_period_ik(
     neutral_weight: float = NEUTRAL_WEIGHT,
     smoothness_weight: float = SMOOTHNESS_WEIGHT,
     restart_misfit: float | None = None,
-    upright_weight: float = 0.0,
+    upright_weight: float = UPRIGHT_WEIGHT,
     root_smoothness_weights: tuple[float, float] = (0.0, 0.0),
 ) -> tuple[np.ndarray, np.ndarray, int]:
     """Fit IK to one period's 2D (mm) keypoint sequence.
@@ -240,17 +230,15 @@ def solve_period_ik(
         node_names: SLEAP node names, matching `pred_2d_mm`'s node axis.
         body_plan: See `BodyPlan.load`.
         neutral_weight: Prior weight pulling each DOF toward the body plan's
-            neutral pose (see `NEUTRAL_WEIGHT`'s comment for how the default
+            neutral pose (see `invkin.constants.NEUTRAL_WEIGHT`'s comment for how the default
             was chosen).
         smoothness_weight: Prior weight pulling each DOF toward its value in
-            the previous frame (see `SMOOTHNESS_WEIGHT`); 0 disables it.
+            the previous frame (see `invkin.constants.SMOOTHNESS_WEIGHT`); 0 disables it.
         restart_misfit: Worst observed-keypoint distance (mm) above which a
             frame is also solved from the neutral pose (see above). `None`
             disables restarts.
         upright_weight: Prior weight pulling the root's up axis (body +z)
-            toward world up (`SolverConfig.add_root_upright_prior`); 0
-            disables it. The 2D view leaves the root's pitch and roll mostly
-            unconstrained, so without it they absorb noise.
+            toward world up (see `invkin.constants.UPRIGHT_WEIGHT`); 0 disables it.
         root_smoothness_weights: `(position, rotation)` prior weights pulling
             the root pose toward the previous frame's
             (`SolverConfig.add_root_smoothness_prior`); `(0, 0)` disables it.

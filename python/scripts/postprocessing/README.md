@@ -52,9 +52,15 @@ Tuning notes kept for the record:
   base_observation_weight`) and `neutral_weight` were tuned empirically;
   `neutral_weight` settled on 0.2 for production. That was with FlexIK's
   old `SequenceSolver` API; its neutral prior is the same as the current
-  `SolverConfig.add_dof_neutral_prior`, and with the DOF smoothness prior
-  off (the default), the port reproduces the old fits (median joint-angle
-  difference 7e-6 rad on a 20k-frame trial).
+  `SolverConfig.add_dof_neutral_prior`, and with the DOF smoothness and
+  root upright priors off, the port reproduces the old fits (median
+  joint-angle difference 7e-6 rad on a 20k-frame trial).
+- Without a root upright prior, fits pitched the body ~20 deg nose-down (a
+  top-down view barely constrains pitch, so the DOF neutral prior tilts the
+  body instead of bending the legs). A sweep on two trials settled on
+  upright weight 3 (median pitch within ~2 deg of level, 2D fit unchanged)
+  plus DOF smoothness weight 0.5 (slightly less jitter); see the comments
+  on `invkin.constants`'s `UPRIGHT_WEIGHT`/`SMOOTHNESS_WEIGHT`.
 - A movement-gating stage (rejecting frames where the fly holds still, in
   joint-angle space) had a bug: its `find_periods` closing size
   (`movement_window_frames`, ~40 frames) was longer than many valid

@@ -55,9 +55,12 @@ from spotlight.postprocessing.invkin.io_utils import (
     InverseKinematicsResult,
     save_inverse_kinematics_h5,
 )
-from spotlight.postprocessing.invkin.neuromechfly import (
+from spotlight.postprocessing.invkin.constants import (
     NEUTRAL_WEIGHT,
     SMOOTHNESS_WEIGHT,
+    UPRIGHT_WEIGHT,
+)
+from spotlight.postprocessing.invkin.neuromechfly import (
     BodyPlan,
     build_sleap_to_joint_name_map,
     sleap_keypoint_weight_scale,
@@ -175,7 +178,7 @@ def solve_ik(
     body_plan_path: Path = DEFAULT_BODY_PLAN_PATH,
     neutral_weight: float = NEUTRAL_WEIGHT,
     smoothness_weight: float = SMOOTHNESS_WEIGHT,
-    upright_prior_weight: float = 0.0,
+    upright_prior_weight: float = UPRIGHT_WEIGHT,
     root_smoothness_weights: tuple[float, float] = (0.0, 0.0),
     flip_confidence_threshold: float = 0.5,
     min_confidence: float = 0.5,
@@ -197,7 +200,7 @@ def solve_ik(
         body_plan_path: Body-plan JSON (see
             `../flygym/scripts/export_model_for_flexik.py`).
         neutral_weight: Prior weight pulling each DOF toward the body plan's
-            neutral pose (see `invkin.neuromechfly.NEUTRAL_WEIGHT`'s comment
+            neutral pose (see `invkin.constants.NEUTRAL_WEIGHT`'s comment
             for how the default was chosen).
         smoothness_weight: Prior weight pulling each DOF toward its value in
             the previous frame; 0 disables it.

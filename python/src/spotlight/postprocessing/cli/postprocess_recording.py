@@ -35,6 +35,11 @@ from spotlight.postprocessing.common import (
     resolve_num_workers,
     seconds_to_frames,
 )
+from spotlight.postprocessing.invkin.constants import (
+    NEUTRAL_WEIGHT,
+    SMOOTHNESS_WEIGHT,
+    UPRIGHT_WEIGHT,
+)
 from spotlight.postprocessing.pose2d.decode import DEFAULT_DECODE_WINDOW
 from spotlight.postprocessing.replay.constants import (
     DEFAULT_ACTUATOR_GAIN,
@@ -216,17 +221,15 @@ class InverseKinematicsParams:
     """Where to save the IK fit. Defaults to `inverse_kinematics.h5`. A
     relative path is under the recording's `postprocessed/` directory."""
 
-    # Literal defaults (`invkin.neuromechfly`'s `NEUTRAL_WEIGHT`/
-    # `SMOOTHNESS_WEIGHT`): that module needs flexik, imported only if IK runs.
-    dof_prior_weight: float = 0.2
+    dof_prior_weight: float = NEUTRAL_WEIGHT
     """IK solver's pull toward the body plan's neutral pose. Higher trusts
     the neutral pose over the observed keypoints more."""
 
-    smoothness_prior_weight: float = 0.0
+    smoothness_prior_weight: float = SMOOTHNESS_WEIGHT
     """IK solver's pull of each joint angle toward its value in the previous
     frame. 0 disables it."""
 
-    upright_prior_weight: float = 0.0
+    upright_prior_weight: float = UPRIGHT_WEIGHT
     """Prior weight pulling the body's up axis toward world up; 0 disables
     it."""
 
