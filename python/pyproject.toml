@@ -56,7 +56,7 @@ postprocessing = [
     # --physics-replay.enabled is actually used), so this extra is only
     # needed for those two stages, not the rest of postprocessing.
     "flexik==0.1.0",
-    "flygym",
+    "flygym==2.1.1",
 
     # QA video: matplotlib is in the base deps already (calibration needs
     # it too); cmasher is the QA video's own colormap borrowing (see
@@ -72,8 +72,6 @@ postprocessing = [
 ]
 
 [tool.uv.sources]
-# CPU physics replay for the QA video's row-2 panel
-flygym = { path = "../../flygym", editable = true }
 # Pinned to a CUDA 12.6 build (not plain PyPI's default, currently CUDA 13),
 # since this needs to run on nodes whose driver caps out below that, e.g.
 # driver 550-series reporting CUDA 12.6 as its max supported runtime.
