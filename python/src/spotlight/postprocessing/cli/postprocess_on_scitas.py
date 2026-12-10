@@ -110,6 +110,7 @@ def main() -> None:
         sys.exit(f"This tool must run from a virtual environment ({sys.prefix=}).")
 
     recordings = _read_manifest(args.manifest)
+    print("Checking recordings in the manifest ...")
     _check_recordings(recordings)
     # Catch typos in the postprocessing arguments now, not after queueing
     params = tyro.cli(
