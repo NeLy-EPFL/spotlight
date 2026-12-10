@@ -37,6 +37,7 @@ from spotlight.postprocessing.common import (
 from spotlight.postprocessing.io import (
     MuscleH5Writer,
     check_output_path_against_alignment_flag,
+    count_behavior_frames,
 )
 from spotlight.postprocessing.muscle import MuscleBehaviorMapping, warp_muscle_chunk
 from spotlight.postprocessing.localization.constants import (
@@ -480,8 +481,8 @@ def process_behavior_pipeline(
 
     # Every pseudo-BGR file on disk packs 3 consecutive monochrome behavior
     # frames (a recording-time IO optimization); n_frames counts the real,
-    # expanded frames, not raw files.
-    n_frames = len(raw_behavior_frame_paths) * 3
+    # expanded frames, not raw files (the last file may hold fewer than 3).
+    n_frames = count_behavior_frames(raw_behavior_frame_paths)
     keypoints_xy_pre_alignment = np.full((n_frames, 3, 2), np.nan, dtype=np.float32)
     keypoints_xy_post_alignment = np.full((n_frames, 3, 2), np.nan, dtype=np.float32)
     transform_matrices = np.zeros((n_frames, 2, 3), dtype=np.float64)

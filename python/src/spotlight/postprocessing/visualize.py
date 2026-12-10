@@ -76,6 +76,7 @@ from spotlight.postprocessing.pose2d.viz import (
     build_node_colors,
     draw_pose,
 )
+from spotlight.postprocessing.io import count_behavior_frames
 from spotlight.postprocessing.common import (
     resolve_frame_range_to_file_slice,
     morph_denoise_1d_mask,
@@ -1005,8 +1006,8 @@ def generate_summary_video(
     encode_mode = _resolve_encode_mode() if prefer_gpu else "cpu"
     show_aligned = alignment in ("aligned", "both")
 
-    # Every pseudo-BGR file packs 3 consecutive monochrome behavior frames
-    # (see behavior.py); n_frames counts the real, expanded frames. Every
+    # Every pseudo-BGR file packs up to 3 consecutive monochrome behavior
+    # frames (see behavior.py); n_frames counts the real, expanded frames. Every
     # h5/video this reads back is itself already exactly `n_frames` long
     # (produced by the same `frame_range`-restricted upstream run, if any),
     # so only this raw-file glob needs the explicit slice.
@@ -1017,7 +1018,7 @@ def generate_summary_video(
         frame_range, len(all_raw_paths)
     )
     raw_paths = all_raw_paths[file_start:file_end]
-    n_frames = len(raw_paths) * 3
+    n_frames = count_behavior_frames(raw_paths)
 
     is_flipped = transform_matrices = box_corners = None
     alignment_metadata_path = postprocessed_dir / "behavior_alignment_transforms.h5"

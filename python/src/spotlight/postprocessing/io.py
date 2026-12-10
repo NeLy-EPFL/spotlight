@@ -45,6 +45,22 @@ def find_files_per_frame_by_suffix(
     return sorted_files_by_frame
 
 
+def count_behavior_frames(raw_behavior_frame_paths: list[Path]) -> int:
+    """Number of real frames packed in consecutive raw behavior files.
+
+    Every raw file packs 3 monochrome frames, except that the trial's last
+    file holds only 1 or 2 if the recording stopped mid-file (its unused
+    channels are blank). Each file's CSV lists the frames it really holds,
+    so only the last file's CSV needs reading.
+    """
+    if not raw_behavior_frame_paths:
+        return 0
+    last_csv = raw_behavior_frame_paths[-1].with_suffix(".csv")
+    with open(last_csv) as f:
+        n_in_last_file = sum(1 for line in f if line.strip()) - 1  # minus header
+    return 3 * (len(raw_behavior_frame_paths) - 1) + n_in_last_file
+
+
 def read_muscle_image(path: Path) -> np.ndarray:
     """Read a raw muscle TIFF. Uses tifffile (with imagecodecs) instead of
     OpenCV because some recordings have ZSTD-compressed TIFFs, which

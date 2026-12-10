@@ -633,7 +633,7 @@ def _run_pipeline(
             )
 
         t_step = time.perf_counter()
-        logger.info(f"Processing {len(raw_behavior_paths)} behavior frames "
+        logger.info(f"Processing {len(raw_behavior_paths)} raw behavior files "
                     "(decode + localize align + pose2d + muscle, streaming)...")  # fmt: skip
         behavior_result = process_behavior_pipeline(
             raw_behavior_frame_paths=raw_behavior_paths,
