@@ -1,3 +1,7 @@
+# Local Claude Code state and stray test recordings
+.claude/
+images/
+
 # For C++ stuff
 .cache
 build/

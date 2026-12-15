@@ -12,28 +12,27 @@ dependencies = [
     # Generic numerics & CV stuff
     "opencv-python>=4.11,<5.0",
     "pillow>=11.0,<12.0",
+    # Muscle TIFFs are ZSTD-compressed, which opencv-python cannot decode
+    "tifffile>=2026.9",
+    "imagecodecs>=2026.10",
     "numpy>=2.0,<3.0",
     "pandas>=2.2,<3.0",
     "scipy>=1.15,<2.0",
     "scikit-learn>=1.6,<2.0",
-    
     # AprilTag generation & detection
     "pylibdmtx==0.1.10",
     "pupil-apriltags>=1.0,<2.0",
     "mmh3>=5.0,<6.0",
     "pymupdf>=1.0,<2.0",
-    
     # Pose estimation for fly alignment & cropping
     "sleap[nn]==1.6.3",
     "sleap-nn==0.2.0",
     "torch==2.12.*",
     "torchvision==0.27.*",
-    
     # Visualization
     "matplotlib>=3.10,<4.0",
     "seaborn==0.13.2",
     "cmasher>=1.9,<2.0",
-    
     # Packaging, logistics, logging, CLI, IO, etc.
     "setuptools>=78,<79",
     "tyro>=1.0,<2",
@@ -42,10 +41,10 @@ dependencies = [
     "tqdm>=4.67,<5.0",
     "pyyaml>=6.0,<7.0",
     "vidgear==0.3.4",
-    
     # Managing postprocessing jobs on remote machines (e.g., SCITAS)
     "google-cloud-firestore>=2.28,<3.0",
     "tabulate>=0.9,<0.10",
+    "napari>=0.9.2",
 ]
 
 [dependency-groups]
