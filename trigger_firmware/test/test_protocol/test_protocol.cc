@@ -104,6 +104,16 @@ test(protocol_resetRoundTrip) {
     assertEqual((int)parsed.cmd_type, (int)CmdType::reset);
 }
 
+test(protocol_setIlluminationRoundTrip) {
+    Command original = Command::make_set_illumination_command(true);
+    assertTrue(original.is_valid);
+
+    Command parsed = Command::parse(original.to_string());
+    assertTrue(parsed.is_valid);
+    assertEqual((int)parsed.cmd_type, (int)CmdType::set_illumination);
+    assertTrue(parsed.illumination_on);
+}
+
 test(protocol_parseRejectsMalformed) {
     Command cmd = Command::parse("{not valid json");
     assertFalse(cmd.is_valid);

@@ -16,7 +16,8 @@ void StatusLed::begin() {
 
 void StatusLed::set_status(StatusDisplay::Status status) {
     Color color = color_for(status);
-    analogWrite(config::status_led_red_pin, color.red);
-    analogWrite(config::status_led_green_pin, color.green);
-    analogWrite(config::status_led_blue_pin, color.blue);
+    // Common-anode LED: a LOW pin lights its leg, so invert the brightness.
+    analogWrite(config::status_led_red_pin, 255 - color.red);
+    analogWrite(config::status_led_green_pin, 255 - color.green);
+    analogWrite(config::status_led_blue_pin, 255 - color.blue);
 }

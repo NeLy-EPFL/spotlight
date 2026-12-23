@@ -57,6 +57,11 @@ class ArduinoCommunication {
     // no "stop triggering" command).
     void stop_excitation();
 
+    // Send a SET_ILLUMINATION command switching the global (white)
+    // illumination on or off. Independent of triggering; a RESET switches it
+    // off.
+    void set_illumination(bool on);
+
     void stop_communication();
 
   private:

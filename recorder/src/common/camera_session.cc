@@ -31,11 +31,13 @@ CameraSession::CameraSession(
     const RecorderConfig &recorder_config,
     const std::filesystem::path &profile_dir,
     const MuscleCameraROIs &muscle_rois,
-    int sync_ratio)
+    int sync_ratio,
+    bool illumination_on)
     : program_state_(std::make_shared<ProgramState>()),
       programmed_stop_(std::make_shared<ProgrammedStop>()),
       behavior_recording_state_(std::make_shared<BehaviorRecordingState>()),
-      muscle_recording_state_(std::make_shared<MuscleRecordingState>()) {
+      muscle_recording_state_(std::make_shared<MuscleRecordingState>()),
+      illumination_on_(illumination_on) {
     behavior_recording_state_->latest_frame_holder =
         std::make_shared<LatestFrame>();
 
@@ -65,6 +67,9 @@ CameraSession::CameraSession(
                 ->get_num_lines_scanned(),
             sync_ratio,
             /*muscle_imaging_on=*/true);
+        if (illumination_on_) {
+            arduino_communication_->set_illumination(true);
+        }
     } catch (...) {
         stop();
         throw;
@@ -109,6 +114,9 @@ void CameraSession::stop() noexcept {
         if (arduino_communication_) {
             spdlog::info("Switching off excitation and closing Arduino link");
             arduino_communication_->stop_excitation();
+            if (illumination_on_) {
+                arduino_communication_->set_illumination(false);
+            }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             arduino_communication_->stop_communication();
             arduino_communication_.reset();

@@ -11,20 +11,27 @@ DeviceIO &DeviceIO::get_instance() {
 DeviceIO::DeviceIO() {
     // Configure every owned pin before reset() drives it. The two muscle camera
     // status lines are the only inputs (their levels report the common time).
-    // They are read with an internal pull-down so that when a PCO Status Expos
-    // output is undriven (camera off/booting, output disabled, or cable
-    // unplugged) the line reads LOW ("no common time"): the controller simply
-    // waits rather than seeing spurious onsets. The PCO output is push-pull
-    // 3.3 V LVTTL when active, so the weak pull-down does not fight it.
+    // The board's isolation stage has its own pull-up on each status line and
+    // drives it LOW when the camera's Status Expos output is undriven (camera
+    // off/booting, output disabled, or cable unplugged), so the controller
+    // simply waits rather than seeing spurious onsets. No internal pull is
+    // needed. (With the main switch open the isolation stage is unpowered and
+    // the lines read HIGH, but the controller is paused then.)
     pinMode(config::beh_cam_pin, OUTPUT);
     pinMode(config::ir_led_pin, OUTPUT);
-    pinMode(config::musc_cam_trigger_pin, OUTPUT);
-    pinMode(config::musc_cam_acquire_enable_pin, OUTPUT);
-    pinMode(config::calcium_cam_status_pin, INPUT_PULLDOWN);
-    pinMode(config::fiducial_cam_status_pin, INPUT_PULLDOWN);
+    pinMode(config::calcium_cam_trigger_pin, OUTPUT);
+    pinMode(config::fiducial_cam_trigger_pin, OUTPUT);
+    pinMode(config::calcium_cam_acquire_enable_pin, OUTPUT);
+    pinMode(config::fiducial_cam_acquire_enable_pin, OUTPUT);
+    pinMode(config::calcium_cam_status_pin, INPUT);
+    pinMode(config::fiducial_cam_status_pin, INPUT);
     pinMode(config::blue_led_pin, OUTPUT);
     pinMode(config::opto_ch2_pin, OUTPUT);
     pinMode(config::opto_ch3_pin, OUTPUT);
+
+    // Global illumination starts off; reset() does not touch it.
+    pinMode(config::illumination_pin, OUTPUT);
+    digitalWrite(config::illumination_pin, LOW);
 
     reset();
 }
@@ -80,28 +87,32 @@ void DeviceIO::turn_off_beh_led() {
 
 void DeviceIO::start_musc_cam_trigger() {
     if (!is_musc_cam_trigger_on_) {
-        digitalWrite(config::musc_cam_trigger_pin, HIGH);
+        digitalWrite(config::calcium_cam_trigger_pin, HIGH);
+        digitalWrite(config::fiducial_cam_trigger_pin, HIGH);
         is_musc_cam_trigger_on_ = true;
     }
 }
 
 void DeviceIO::stop_musc_cam_trigger() {
     if (is_musc_cam_trigger_on_) {
-        digitalWrite(config::musc_cam_trigger_pin, LOW);
+        digitalWrite(config::calcium_cam_trigger_pin, LOW);
+        digitalWrite(config::fiducial_cam_trigger_pin, LOW);
         is_musc_cam_trigger_on_ = false;
     }
 }
 
 void DeviceIO::enable_musc_acquire() {
     if (!is_musc_acquire_enabled_) {
-        digitalWrite(config::musc_cam_acquire_enable_pin, HIGH);
+        digitalWrite(config::calcium_cam_acquire_enable_pin, HIGH);
+        digitalWrite(config::fiducial_cam_acquire_enable_pin, HIGH);
         is_musc_acquire_enabled_ = true;
     }
 }
 
 void DeviceIO::disable_musc_acquire() {
     if (is_musc_acquire_enabled_) {
-        digitalWrite(config::musc_cam_acquire_enable_pin, LOW);
+        digitalWrite(config::calcium_cam_acquire_enable_pin, LOW);
+        digitalWrite(config::fiducial_cam_acquire_enable_pin, LOW);
         is_musc_acquire_enabled_ = false;
     }
 }
@@ -186,4 +197,15 @@ bool DeviceIO::is_opto_ch_on(OptoChannel channel) {
         return is_opto_ch2_on_ && is_opto_ch3_on_;
     }
     return false;
+}
+
+void DeviceIO::set_illumination(bool on) {
+    if (on != is_illumination_on_) {
+        digitalWrite(config::illumination_pin, on ? HIGH : LOW);
+        is_illumination_on_ = on;
+    }
+}
+
+bool DeviceIO::is_illumination_on() const {
+    return is_illumination_on_;
 }

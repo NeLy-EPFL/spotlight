@@ -18,7 +18,7 @@
 // For each row, the x is:
 //   - For "Status":
 //     - (all pixels off, nothing displayed) when the on/off switch is open
-//       (OPEN = paused, CLOSED = active; pin is INPUT_PULLUP)
+//       (OPEN = paused, CLOSED = active)
 //     - "STREAMING" after every command where recording/is_recording is false
 //     - "OPEN RECORDING" after every command where recording/is_recording is
 //       true and recording/op_sequence is empty

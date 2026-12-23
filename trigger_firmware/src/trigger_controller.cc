@@ -42,10 +42,11 @@ void TriggerController::begin() {
     // soft reset.
     device_.reset();
 
-    // The on/off switch is wired so that OPEN = paused, CLOSED = active. With
-    // INPUT_PULLUP, OPEN reads HIGH and CLOSED (shorted to GND) reads LOW.
-    pinMode(config::on_off_switch_pin, INPUT_PULLUP);
-    paused_ = digitalRead(config::on_off_switch_pin) == HIGH;
+    // The on/off switch is wired so that OPEN = paused, CLOSED = active. The
+    // board pulls the line down externally and the closed switch ties it to
+    // 3V3, so OPEN reads LOW and CLOSED reads HIGH.
+    pinMode(config::on_off_switch_pin, INPUT);
+    paused_ = digitalRead(config::on_off_switch_pin) == LOW;
 
     // Draws the initial "INITIALIZING" screen. A missing panel (begin() ==
     // false) is non-fatal: triggering does not depend on the display.
@@ -107,6 +108,9 @@ void TriggerController::handle_command(const Command &cmd) {
         break;
     case CmdType::reset:
         handle_reset();
+        break;
+    case CmdType::set_illumination:
+        handle_set_illumination(cmd);
         break;
     }
 }
@@ -183,6 +187,10 @@ void TriggerController::handle_stop_recording() {
 void TriggerController::handle_log(const Command &cmd) {
     Serial.print("Triggering controller received log message: ");
     Serial.println(cmd.log_msg.c_str());
+}
+
+void TriggerController::handle_set_illumination(const Command &cmd) {
+    device_.set_illumination(cmd.illumination_on);
 }
 
 void TriggerController::handle_reset() {
@@ -444,7 +452,7 @@ bool TriggerController::check_params_timing(const TriggerParams &params) const {
 // ---------------------------------------------------------------------------
 
 void TriggerController::poll_pause_switch() {
-    bool paused_now = digitalRead(config::on_off_switch_pin) == HIGH;
+    bool paused_now = digitalRead(config::on_off_switch_pin) == LOW;
     if (paused_now == paused_) {
         return;
     }

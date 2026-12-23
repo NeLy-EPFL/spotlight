@@ -148,11 +148,16 @@ void run_charuco_homography_scan(
     muscle_rois.to_file(scan_root / "muscle_camera_roi.yaml");
 
     // ------------------------------------------------------------------
-    // Start the cameras and triggering (muscle imaging on, sync ratio 1).
-    // They are stopped when camera_session goes out of scope.
+    // Start the cameras and triggering (muscle imaging on, sync ratio 1) with
+    // the global illumination on. They are stopped when camera_session goes
+    // out of scope.
     // ------------------------------------------------------------------
     CameraSession camera_session(
-        recorder_config, profile_dir, muscle_rois, /*sync_ratio=*/1);
+        recorder_config,
+        profile_dir,
+        muscle_rois,
+        /*sync_ratio=*/1,
+        /*illumination_on=*/true);
     const std::shared_ptr<BehaviorRecordingState> &behavior_recording_state =
         camera_session.behavior_recording_state();
     const std::shared_ptr<MuscleRecordingState> &muscle_recording_state =

@@ -11,7 +11,7 @@
 //
 // Every message is a single compact JSON object discriminated by a top-level
 // "cmdType" field, which is one of the fixed literals "STREAM",
-// "START_RECORDING", "STOP_RECORDING", "LOG", or "RESET":
+// "START_RECORDING", "STOP_RECORDING", "LOG", "RESET", or "SET_ILLUMINATION":
 //
 //   STREAM          - live preview; carries "params".
 //   START_RECORDING - begin recording; carries "recParams", "revertToParams",
@@ -21,6 +21,8 @@
 //   RESET           - reboot the controller (esp_restart() on the MCU, i.e. the
 //                     equivalent of pressing the physical reset button);
 //                     carries no payload.
+//   SET_ILLUMINATION - switch the global (white) illumination; carries an "on"
+//                      boolean.
 //
 // The classes below parse and serialize these messages. They are meant to
 // compile and run unchanged on both a desktop computer and the ESP32:
@@ -36,6 +38,7 @@ enum class CmdType {
     stop_recording,
     log,
     reset,
+    set_illumination,
 };
 
 // Optogenetics operation applied to a channel at a given frame.
@@ -117,6 +120,7 @@ struct TriggerParams {
 //   STOP_RECORDING  -> (none)
 //   LOG             -> log_msg
 //   RESET           -> (none)
+//   SET_ILLUMINATION -> illumination_on
 class Command {
   public:
     CmdType cmd_type = CmdType::stream;
@@ -126,6 +130,7 @@ class Command {
     TriggerParams revert_to_params; // START_RECORDING: params after recording
     std::deque<OperationStep> op_sequence; // START_RECORDING: empty => open
     std::string log_msg;                   // LOG
+    bool illumination_on = false;          // SET_ILLUMINATION
 
     bool is_valid = false;
 
@@ -148,6 +153,9 @@ class Command {
 
     // Build a RESET command (reboots the controller; carries no payload).
     static Command make_reset_command();
+
+    // Build a SET_ILLUMINATION command switching the global illumination.
+    static Command make_set_illumination_command(bool on);
 
     // Parse a single JSON message string; check isValid on the result.
     static Command parse(const std::string &json_str);

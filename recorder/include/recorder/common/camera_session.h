@@ -18,16 +18,18 @@
 // The constructor starts the acquisition threads, waits until both cameras are
 // ready, and starts triggering; the latest frames are then available from the
 // recording states' frame holders. The destructor stops the cameras and the
-// triggering.
+// triggering (and switch the illumination off).
 class CameraSession {
   public:
     // Images the muscle cameras with `muscle_rois`, and triggers them once per
-    // `sync_ratio` behavior frames.
+    // `sync_ratio` behavior frames. With `illumination_on`, the global (white)
+    // illumination is on while the session runs.
     CameraSession(
         const RecorderConfig &recorder_config,
         const std::filesystem::path &profile_dir,
         const MuscleCameraROIs &muscle_rois,
-        int sync_ratio);
+        int sync_ratio,
+        bool illumination_on);
     ~CameraSession();
 
     CameraSession(const CameraSession &) = delete;
@@ -55,4 +57,5 @@ class CameraSession {
     std::thread behavior_thread_;
     std::thread muscle_thread_;
     std::unique_ptr<ArduinoCommunication> arduino_communication_;
+    bool illumination_on_;
 };

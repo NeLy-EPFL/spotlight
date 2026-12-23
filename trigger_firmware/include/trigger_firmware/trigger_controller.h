@@ -25,8 +25,8 @@
 // When enable_muscle is true (muscle-synced mode), the two muscle cameras
 // (calcium and fiducial) free-run in continuous mode, each exposing a status
 // signal that is HIGH during the common time of every muscle frame. The
-// cameras are started together by the shared acquire-enable line, which
-// reset_timing() pulses LOW whenever the timing restarts. The controller waits
+// cameras are started together by their acquire-enable lines (driven
+// together), which reset_timing() pulses LOW whenever the timing restarts. The controller waits
 // for the onset of each calcium-camera common time
 // (DeviceIO::is_calcium_common_time() becoming true) and, half the buffer time
 // after that edge (centering the light-on window in the common time), fires
@@ -51,7 +51,8 @@
 // the timing parameters; START_RECORDING additionally carries an op_sequence
 // that toggles optogenetics channels at given behavior-frame indices and
 // reverts to streaming on its STOP step. STOP_RECORDING reverts an open
-// recording. LOG is echoed back over the serial port. RESET reboots the
+// recording. LOG is echoed back over the serial port. SET_ILLUMINATION
+// switches the global illumination, independently of triggering. RESET reboots the
 // microcontroller (esp_restart()); the recorder sends it at the start of every
 // program so the controller always begins from a clean, known state.
 //
@@ -94,6 +95,7 @@ class TriggerController {
     void handle_start_recording(const Command &cmd);
     void handle_stop_recording();
     void handle_log(const Command &cmd);
+    void handle_set_illumination(const Command &cmd);
     // Show "RESETTING" on the status outputs, then reboot the MCU via
     // esp_restart(); this call does not return.
     void handle_reset();

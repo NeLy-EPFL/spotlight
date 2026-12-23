@@ -1,6 +1,6 @@
 # Recorder-microcontroller communication protocol
 
-There are five types of commands: `STREAM`, `START_RECORDING`, `STOP_RECORDING`, `LOG`, and `RESET`. The formats of these are as follows. Commands are communicated in compact JSON form and parsed/formatted using ArduinoJson.
+There are six types of commands: `STREAM`, `START_RECORDING`, `STOP_RECORDING`, `LOG`, `RESET`, and `SET_ILLUMINATION`. The formats of these are as follows. Commands are communicated in compact JSON form and parsed/formatted using ArduinoJson.
 
 ## `STREAM`
 
@@ -25,8 +25,8 @@ Upon a `STREAM` command, the triggering controller changes its state based on in
 
 The `enableMuscle` flag selects the controller's acquisition mode (see [data acquisition](data_acquisition.md)):
 
-- When **`true`** (muscle-synced mode), the controller synchronizes behavior acquisition to the free-running muscle (PCO) cameras: it first restarts both muscle cameras in sync by pulsing their shared acquire-enable line LOW for one muscle frame period plus `muscAcquireRestartMargin` (µs), then locks each group of `behMuscSyncRatio` behavior frames to the calcium camera's common-time signal and pulses the blue excitation LED for `muscEffExpTime`. The group and the LED start half the buffer time after the common-time onset, which the controller computes from `muscEffExpTime`, `pcoCamRollingTime`, and `pcoCamReadoutTime`, so that the light-on window is centered in the common time. The same restart happens on `START_RECORDING` and when a recording reverts to streaming, and the controller additionally re-syncs the muscle cameras every `muscResyncInterval` muscle frames (see [two muscle cameras](data_acquisition.md#two-muscle-cameras)).
-- When **`false`** (free-running mode), the muscle cameras are ignored entirely (their acquire-enable line stays HIGH). The controller triggers the behavior camera on its own clock at `behFrameRate`, never pulses the blue excitation LED, and ignores the muscle-only fields (`muscEffExpTime`, `behMuscSyncRatio`, `pcoCamRollingTime`, `pcoCamReadoutTime`, `muscResyncInterval`, `muscAcquireRestartMargin`). This is the mode for behavior-only acquisition. It replaces the former convention of disabling muscle imaging by setting `muscEffExpTime` to 0, which kept the behavior camera locked to the (still free-running) muscle camera.
+- When **`true`** (muscle-synced mode), the controller synchronizes behavior acquisition to the free-running muscle (PCO) cameras: it first restarts both muscle cameras in sync by pulsing their acquire-enable lines LOW together for one muscle frame period plus `muscAcquireRestartMargin` (µs), then locks each group of `behMuscSyncRatio` behavior frames to the calcium camera's common-time signal and pulses the blue excitation LED for `muscEffExpTime`. The group and the LED start half the buffer time after the common-time onset, which the controller computes from `muscEffExpTime`, `pcoCamRollingTime`, and `pcoCamReadoutTime`, so that the light-on window is centered in the common time. The same restart happens on `START_RECORDING` and when a recording reverts to streaming, and the controller additionally re-syncs the muscle cameras every `muscResyncInterval` muscle frames (see [two muscle cameras](data_acquisition.md#two-muscle-cameras)).
+- When **`false`** (free-running mode), the muscle cameras are ignored entirely (their acquire-enable lines stay HIGH). The controller triggers the behavior camera on its own clock at `behFrameRate`, never pulses the blue excitation LED, and ignores the muscle-only fields (`muscEffExpTime`, `behMuscSyncRatio`, `pcoCamRollingTime`, `pcoCamReadoutTime`, `muscResyncInterval`, `muscAcquireRestartMargin`). This is the mode for behavior-only acquisition. It replaces the former convention of disabling muscle imaging by setting `muscEffExpTime` to 0, which kept the behavior camera locked to the (still free-running) muscle camera.
 
 The muscle-only fields must still be present and well-formed even when `enableMuscle` is `false`; they are simply unused.
 
@@ -93,3 +93,14 @@ Upon a `LOG` command, the controller simply echoes the following via the serial 
 Upon a `RESET` command, the triggering controller reboots itself by calling `esp_restart()` (from `esp_system.h`), which is equivalent to pressing the physical reset button on the board. Before rebooting, it shows `RESETTING` on the status display (with all other lines blanked) and the status LED. After the reboot the controller comes back up exactly as on a power-on: it re-initializes its peripherals and resumes streaming with the default parameters until the host sends its first `STREAM`.
 
 Rebooting drops the controller's USB CDC serial connection, so it briefly disconnects and re-enumerates on the host. The recorder sends `RESET` once at the start of every program (see [data acquisition](data_acquisition.md)) and waits for the controller to come back before sending any further command.
+
+## `SET_ILLUMINATION`
+
+```json
+{
+  "cmdType": "SET_ILLUMINATION",  // fixed literal string
+  "on": ...  // boolean
+}
+```
+
+Upon a `SET_ILLUMINATION` command, the triggering controller switches the global (white) illumination on or off. This is independent of triggering: it is not affected by `STREAM`/`START_RECORDING`, by the error state, or by the controller pausing; it is off at boot (and hence after `RESET`). The board ORs this output with the manual illumination override switch, and the illumination is powered from the 5V rail, so it is dark while the main switch is open. `align-cameras`, `run-arena-registration-scan`, and `run-charuco-homography-scan` switch it on at startup and off on exit.

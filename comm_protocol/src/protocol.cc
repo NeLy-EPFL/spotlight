@@ -9,6 +9,7 @@ constexpr char cmd_start_recording[] = "START_RECORDING";
 constexpr char cmd_stop_recording[] = "STOP_RECORDING";
 constexpr char cmd_log[] = "LOG";
 constexpr char cmd_reset[] = "RESET";
+constexpr char cmd_set_illumination[] = "SET_ILLUMINATION";
 
 constexpr char op_on[] = "ON";
 constexpr char op_off[] = "OFF";
@@ -208,6 +209,14 @@ Command Command::make_reset_command() {
     return cmd;
 }
 
+Command Command::make_set_illumination_command(bool on) {
+    Command cmd;
+    cmd.cmd_type = CmdType::set_illumination;
+    cmd.illumination_on = on;
+    cmd.is_valid = true;
+    return cmd;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Parsing                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -245,6 +254,17 @@ Command Command::parse(const std::string &json_str) {
 
     if (std::strcmp(cmd_type, cmd_reset) == 0) {
         cmd.cmd_type = CmdType::reset;
+        cmd.is_valid = true;
+        return cmd;
+    }
+
+    if (std::strcmp(cmd_type, cmd_set_illumination) == 0) {
+        JsonVariantConst on = doc["on"];
+        if (!on.is<bool>()) {
+            return cmd;
+        }
+        cmd.cmd_type = CmdType::set_illumination;
+        cmd.illumination_on = on.as<bool>();
         cmd.is_valid = true;
         return cmd;
     }
@@ -323,6 +343,10 @@ std::string Command::to_string() const {
         break;
     case CmdType::reset:
         doc["cmdType"] = cmd_reset;
+        break;
+    case CmdType::set_illumination:
+        doc["cmdType"] = cmd_set_illumination;
+        doc["on"] = illumination_on;
         break;
     }
 

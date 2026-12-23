@@ -23,8 +23,9 @@ class DeviceIO {
     void turn_on_beh_led();
     void turn_off_beh_led();
 
-    // Muscle camera trigger and acquire-enable lines (each shared by both PCO
-    // cameras) and blue excitation LED. The cameras run in external acquire
+    // Muscle camera trigger and acquire-enable lines (each camera has its own,
+    // but both cameras' lines are always driven together) and blue excitation
+    // LED. The cameras run in external acquire
     // mode: they only start new exposures while acquire enable is HIGH.
     void start_musc_cam_trigger();
     void stop_musc_cam_trigger();
@@ -45,6 +46,12 @@ class DeviceIO {
     bool turn_off_opto_ch(OptoChannel channel);
     bool is_opto_ch_on(OptoChannel channel);
 
+    // Global (white) illumination. Not a trigger output: reset() leaves it
+    // alone, so it only changes on SET_ILLUMINATION (or a reboot, which turns
+    // it off). The board ORs it with the manual override switch.
+    void set_illumination(bool on);
+    bool is_illumination_on() const;
+
     // Drive every output to its safe default (triggers stopped, LEDs and opto
     // channels off). Muscle acquire stays enabled: that is the cameras' normal
     // running state.
@@ -60,4 +67,5 @@ class DeviceIO {
     bool is_musc_led_on_;
     bool is_opto_ch2_on_;
     bool is_opto_ch3_on_;
+    bool is_illumination_on_ = false;
 };

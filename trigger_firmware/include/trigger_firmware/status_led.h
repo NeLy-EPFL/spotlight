@@ -22,17 +22,17 @@
 // received yet); "paused" (triggering suspended by the operator) is the only
 // state that leaves the LED dark.
 //
-// Hardware: a common-cathode RGB LED whose red/green/blue legs are driven by
-// the status_led_{red,green,blue}_pin pins (config.h); the legs are driven with
-// PWM brightness values so the channels can be balanced independently.
+// Hardware: a common-anode RGB LED (anode on 5V) whose red/green/blue cathodes
+// are sunk by the status_led_{red,green,blue}_pin pins (config.h). The pins are
+// driven with inverted PWM (set_status() writes 255 - brightness) so the
+// channels can be balanced independently.
 //
 // Usage: call begin() once during setup(), then set_status() whenever the
 // operating status changes (the StatusLed shares its status source with the
 // StatusDisplay).
 class StatusLed {
   public:
-    // PWM brightness of the three LED legs (common-cathode: 0 == off,
-    // 255 == full brightness). This is the pure status-to-color decision with
+    // Brightness of the three LED legs (0 == off, 255 == full brightness). This is the pure status-to-color decision with
     // no hardware access, so color_for() can be unit-tested without driving
     // real pins.
     struct Color {

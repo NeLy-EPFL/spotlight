@@ -14,7 +14,7 @@ On the physical trigger control box, a display now shows the program status, beh
 
 ## Functional on/off switch
 
-The on/off switch on the trigger control box now logically disables triggering and physically cuts 24V power for triggering the CCS light controller. Consequently, at the end of an experiment, the user only needs to flip this switch. The USB-C cable and main power supply for the light controller can remain plugged in.
+The on/off switch on the trigger control box now logically disables triggering and physically cuts the board's 5V rail, which powers the CCS light controller triggers, the isolated camera/LED trigger outputs, and the global illumination. Consequently, at the end of an experiment, the user only needs to flip this switch. The USB-C cable and main power supply for the light controller can remain plugged in.
 
 
 ## Save-directory path increment in the GUI

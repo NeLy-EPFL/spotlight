@@ -497,6 +497,7 @@ void run_arena_registration_scan(
         /*muscle_num_lines_scanned=*/0,
         /*sync_ratio=*/1,
         /*muscle_imaging_on=*/false);
+    arduino_communication->set_illumination(true);
 
     // Set up motion control
     MotionControl motion_control(recorder_config);
@@ -520,8 +521,9 @@ void run_arena_registration_scan(
         if (behavior_thread.joinable())
             behavior_thread.join();
         // The new protocol has no "stop triggering" command; switch the blue
-        // excitation light off, then close the link.
+        // excitation light and the illumination off, then close the link.
         arduino_communication->stop_excitation();
+        arduino_communication->set_illumination(false);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         arduino_communication->stop_communication();
     };

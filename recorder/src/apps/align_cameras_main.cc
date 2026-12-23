@@ -406,7 +406,8 @@ void align_camera(const std::filesystem::path &profile_dir) {
         recorder_config,
         profile_dir,
         MuscleCameraROIs{full_frame_roi, full_frame_roi},
-        /*sync_ratio=*/1);
+        /*sync_ratio=*/1,
+        /*illumination_on=*/true);
 
     // Show the images until the user saves the ROIs or quits
     AlignCamerasWindow window(

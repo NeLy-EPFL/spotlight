@@ -227,6 +227,25 @@ TEST(RoundTrip, Reset) {
     EXPECT_EQ(parsed.cmd_type, CmdType::reset);
 }
 
+TEST(RoundTrip, SetIllumination) {
+    for (bool on : {true, false}) {
+        Command original = Command::make_set_illumination_command(on);
+        std::string json = original.to_string();
+        ASSERT_FALSE(json.empty());
+
+        Command parsed = Command::parse(json);
+        ASSERT_TRUE(parsed.is_valid);
+        EXPECT_EQ(parsed.cmd_type, CmdType::set_illumination);
+        EXPECT_EQ(parsed.illumination_on, on);
+    }
+}
+
+TEST(Parse, SetIlluminationRequiresBool) {
+    EXPECT_FALSE(Command::parse(R"({"cmdType":"SET_ILLUMINATION"})").is_valid);
+    EXPECT_FALSE(
+        Command::parse(R"({"cmdType":"SET_ILLUMINATION","on":1})").is_valid);
+}
+
 TEST(RoundTrip, Log) {
     Command original = Command::make_log_command("a log line");
     std::string json = original.to_string();

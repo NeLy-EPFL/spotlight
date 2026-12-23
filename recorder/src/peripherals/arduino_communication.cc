@@ -245,6 +245,10 @@ void ArduinoCommunication::stop_excitation() {
     stream(params);
 }
 
+void ArduinoCommunication::set_illumination(bool on) {
+    enqueue_message(Command::make_set_illumination_command(on).to_string());
+}
+
 void ArduinoCommunication::stop_communication() {
     stop_communication_ = true;
     cv_.notify_one();

@@ -103,7 +103,8 @@ void view_cameras(const std::filesystem::path &profile_dir) {
         profile_dir,
         muscle_rois,
         recorder_config.get_parameter<int>(
-            "muscle_camera", "streaming_sync_ratio"));
+            "muscle_camera", "streaming_sync_ratio"),
+        /*illumination_on=*/false);
     const std::shared_ptr<BehaviorRecordingState> &behavior_recording_state =
         camera_session.behavior_recording_state();
     const std::shared_ptr<MuscleRecordingState> &muscle_recording_state =
