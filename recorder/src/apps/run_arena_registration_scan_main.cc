@@ -251,8 +251,7 @@ ArenaToStageMapping compute_arena_to_stage_mapping(
     const YAML::Node &metadata,
     int x_sign,
     int y_sign) {
-    double current_x = motion_control.get_position(x_axis);
-    double current_y = motion_control.get_position(y_axis);
+    auto [current_x, current_y] = motion_control.get_xy_position();
     spdlog::info(
         "Current stage position when centered on data matrix: ({:.4f}, {:.4f})",
         current_x,
@@ -418,8 +417,7 @@ void scan_all_apriltags(
             cv::imwrite((scan_dir / filename).string(), image, jpeg_params);
             show_apriltag_status(tag_id, true);
 
-            double pos_x = motion_control.get_position(x_axis);
-            double pos_y = motion_control.get_position(y_axis);
+            auto [pos_x, pos_y] = motion_control.get_xy_position();
             csv_file << tag_id << "," << img_id << ","
                      << fmt::format("{:.6f}", pos_x) << ","
                      << fmt::format("{:.6f}", pos_y) << "\n";

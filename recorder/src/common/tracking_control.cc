@@ -93,10 +93,9 @@ void motion_control_request_handler(
 
         MotionStageResponse my_response;
         if (my_request.request_type == get_current_position) {
+            auto [x_pos_mm, y_pos_mm] = motion_control.get_xy_position();
             MotionStagePosition current_position = {
-                motion_control.get_position(x_axis),
-                motion_control.get_position(y_axis),
-                absolute};
+                x_pos_mm, y_pos_mm, absolute};
             my_response.position = current_position;
         } else if (my_request.request_type == set_target_position) {
             bool wait_for_completion = false;
@@ -136,8 +135,7 @@ void motion_control_request_handler(
                 // Convert the relative request to an absolute target so we
                 // can clamp against the travel limits before issuing the
                 // move.
-                double current_x = motion_control.get_position(x_axis);
-                double current_y = motion_control.get_position(y_axis);
+                auto [current_x, current_y] = motion_control.get_xy_position();
                 double target_x = std::clamp(
                     current_x + my_request.position.x_pos_mm,
                     x_min_mm,

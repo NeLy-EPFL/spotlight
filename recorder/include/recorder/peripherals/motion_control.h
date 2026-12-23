@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -29,7 +30,9 @@ class MotionControl {
     void move_relative(
         MotionAxis axis, double relative_position, bool wait, double velocity);
     void home(MotionAxis axis, bool wait);
-    double get_position(MotionAxis axis);
+    // Position of both axes as (x, y), read with a single "get pos" command
+    // (one round trip instead of one per axis).
+    std::pair<double, double> get_xy_position();
     double get_min_position(MotionAxis axis);
     double get_max_position(MotionAxis axis);
     void wait_until_idle(MotionAxis axis);
@@ -44,6 +47,7 @@ class MotionControl {
     std::unordered_map<unsigned int, MotionAxis> serial_number_to_axis_lookup_;
     std::string serial_port_name_;
     zmASCII::Connection connection_;
+    zmASCII::Device device_;
     std::unordered_map<MotionAxis, std::unique_ptr<zmASCII::Axis>>
         axis_ptr_lookup_;
     zaber::motion::Units length_unit_enum_;

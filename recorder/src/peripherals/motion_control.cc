@@ -47,7 +47,8 @@ MotionControl::MotionControl(const RecorderConfig &recorder_config) {
         throw std::runtime_error("Unexpected number of Zaber devices");
     }
 
-    zmASCII::Device device = device_list[0];
+    device_ = device_list[0];
+    zmASCII::Device &device = device_;
     int num_axis = device.getAxisCount();
     spdlog::info(
         "One Zaber device found. Device ID: {}; name: {}; axis count: {}; "
@@ -195,8 +196,18 @@ void MotionControl::home(MotionAxis axis, bool wait) {
     axis_ptr_lookup_[axis]->home(wait);
 }
 
-double MotionControl::get_position(MotionAxis axis) {
-    return axis_ptr_lookup_[axis]->getPosition(length_unit_enum_);
+std::pair<double, double> MotionControl::get_xy_position() {
+    // Native units, indexed by axis number - 1
+    std::vector<double> native_positions =
+        device_.getSettings().getFromAllAxes("pos");
+    auto to_length_unit = [&](MotionAxis axis) {
+        zmASCII::Axis &zaber_axis = *axis_ptr_lookup_[axis];
+        return zaber_axis.getSettings().convertFromNativeUnits(
+            "pos",
+            native_positions.at(zaber_axis.getAxisNumber() - 1),
+            length_unit_enum_);
+    };
+    return {to_length_unit(x_axis), to_length_unit(y_axis)};
 }
 
 double MotionControl::get_min_position(MotionAxis axis) {
