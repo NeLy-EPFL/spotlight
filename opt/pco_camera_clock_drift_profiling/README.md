@@ -42,9 +42,9 @@ The C++ program saves the recording to `clock_drift_<timestamp>/` in the working
 
 ## Analysis
 
-`python/analyze_clock_drift.py` first removes glitches: HIGH pulses, then LOW gaps, shorter than `--min-pulse-us` (10 µs). The fiducial status line has a spike shorter than 250 ns about 1.5–2 µs before the rising edge of some frames; the calcium line has none. It then finds each camera's common-time starts (rising edges) and durations, and compares the starts with the theoretical ones, `t0 + k * T`, where `t0` is the calcium camera's first start (for both cameras) and `T` is the applied shutter-open time + readout time. Frames are paired by index.
+`python/analyze_clock_drift.py` finds each camera's common-time starts (rising edges) and durations, and compares the starts with the theoretical ones, `t0 + k * T`, where `t0` is the calcium camera's first start (for both cameras) and `T` is the applied shutter-open time + readout time. Frames are paired by index.
 
-It prints the number of frames and removed glitches, the interval and common-time statistics per camera, and a linear fit of the fiducial – calcium difference (drift in ppm, intercept, RMSE, and R²). It saves `clock_drift.png` in the recording directory with:
+It prints the number of frames, the interval and common-time statistics per camera, and a linear fit of the fiducial – calcium difference (drift in ppm, intercept, RMSE, and R²). It saves `clock_drift.png` in the recording directory with:
 
 - (a) The deviation of each camera's common-time starts from the theoretical ones.
 - (b) The difference between the two cameras' deviations, i.e. the fiducial – calcium drift, with the linear fit and its equation. Unlike (a), it does not depend on the Arduino's clock.
@@ -52,5 +52,7 @@ It prints the number of frames and removed glitches, the interval and common-tim
 - (d) The distribution of common-time durations.
 
 In (c) and (d), the violins are horizontal, with up to 300 randomly sampled data points per camera (jittered vertically only). The dashed line is the theoretical value, the vertical bars are the minimum, median, and maximum, and the kernel width of the violins is one sample period, since the values are quantized to it.
+
+The status lines need no deglitching. With the previous controller board, the fiducial status line had a spike shorter than 250 ns about 1.5–2 µs before the rising edge of some frames, which the analysis used to filter out. On controller board rev 3.3, whose status inputs go through a Schmitt-trigger buffer and an optocoupler, three 1000-frame recordings (2026-12-29) had no HIGH or LOW run shorter than the common time on either line.
 
 Both lines in (a) slope down by about 80 ppm: the measured interval is about 1.2 µs shorter than the theoretical one, for both cameras alike. This is either the Arduino's clock or the theoretical interval (the readout time is from the PCO manual, and the applied shutter-open time is as reported by the SDK); this recording cannot tell them apart.

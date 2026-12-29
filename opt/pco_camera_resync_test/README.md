@@ -40,7 +40,7 @@ The C++ program saves the recording to `resync_test_<timestamp>/` in the working
 - `frames_<camera>.csv`: one row per grabbed frame: the host time since the command was sent (µs) and the PCO recorder image number.
 - `grab_errors.csv`: the grab errors other than timeouts.
 
-`python/analyze_resync.py` removes glitches and finds the common-time starts as the drift analysis does. Since the common time starts one rolling time (ROI height × line time) after the first line's exposure, it computes the exposure starts from them. It prints, per camera and re-sync, when the last exposure started before acquire went LOW and the first after it was released, and the gap between them; the fiducial – calcium offset at the start and end of each segment between re-syncs; and the number of grabbed frames and grab errors. It saves `resync_test.png` in the recording directory with (a) the fiducial – calcium offset over time and (b) the host time between grabbed frames.
+`python/analyze_resync.py` finds the common-time starts as the drift analysis does. Since the common time starts one rolling time (ROI height × line time) after the first line's exposure, it computes the exposure starts from them. It prints, per camera and re-sync, when the last exposure started before acquire went LOW and the first after it was released, and the gap between them; the fiducial – calcium offset at the start and end of each segment between re-syncs; and the number of grabbed frames and grab errors. It saves `resync_test.png` in the recording directory with (a) the fiducial – calcium offset over time and (b) the host time between grabbed frames.
 
 ## Results (2026-10-02)
 

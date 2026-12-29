@@ -33,6 +33,12 @@ Adafruit_SSD1306 display(
 char command[config::command_buffer_size];
 size_t command_length = 0;
 
+// Drive both cameras' acquire-enable lines.
+void set_acquire_enable(uint8_t level) {
+    digitalWrite(config::calcium_cam_acquire_enable_pin, level);
+    digitalWrite(config::fiducial_cam_acquire_enable_pin, level);
+}
+
 void show_title() {
     if (!display.begin(SSD1306_SWITCHCAPVCC, config::display_i2c_address)) {
         return;
@@ -50,9 +56,9 @@ void show_title() {
 // Releases acquire enable and samples both status lines n_samples times, every
 // sample_period_us.
 void sample(uint32_t n_samples, unsigned long sample_period_us) {
-    digitalWrite(config::musc_cam_acquire_enable_pin, LOW);
+    set_acquire_enable(LOW);
     delay(config::acquire_disable_time_ms);
-    digitalWrite(config::musc_cam_acquire_enable_pin, HIGH);
+    set_acquire_enable(HIGH);
 
     unsigned long next_sample_us = micros();
     uint8_t byte = 0;
@@ -71,7 +77,7 @@ void sample(uint32_t n_samples, unsigned long sample_period_us) {
         }
     }
 
-    digitalWrite(config::musc_cam_acquire_enable_pin, LOW);
+    set_acquire_enable(LOW);
 }
 
 void send_response(Status status, uint32_t n_samples, size_t n_bytes) {
@@ -109,10 +115,12 @@ void handle_command() {
 } // namespace
 
 void setup() {
-    pinMode(config::musc_cam_acquire_enable_pin, OUTPUT);
-    digitalWrite(config::musc_cam_acquire_enable_pin, LOW);
-    pinMode(config::calcium_cam_status_pin, INPUT_PULLDOWN);
-    pinMode(config::fiducial_cam_status_pin, INPUT_PULLDOWN);
+    pinMode(config::calcium_cam_acquire_enable_pin, OUTPUT);
+    pinMode(config::fiducial_cam_acquire_enable_pin, OUTPUT);
+    set_acquire_enable(LOW);
+    // The board's isolation stage has its own pull-up on each status line.
+    pinMode(config::calcium_cam_status_pin, INPUT);
+    pinMode(config::fiducial_cam_status_pin, INPUT);
     // Use the largest PSRAM block available for the samples.
     max_n_sample_bytes = ESP.getMaxAllocPsram();
     sample_bytes = static_cast<uint8_t *>(ps_malloc(max_n_sample_bytes));

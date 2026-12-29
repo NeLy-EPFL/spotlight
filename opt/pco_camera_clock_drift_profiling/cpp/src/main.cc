@@ -38,7 +38,7 @@ constexpr DWORD fiducial_serial_number = 14400057;
 // Stable path: /dev/ttyACM* numbering depends on enumeration order (the Zaber
 // stage controller is also a ttyACM device).
 constexpr const char *serial_port =
-    "/dev/serial/by-id/usb-Arduino_NanoESP32_48CA432E0DB4-if01";
+    "/dev/serial/by-id/usb-Arduino_NanoESP32_E8F60ABEB2CC-if01";
 
 // The Arduino's sampling loop (micros() and two digitalRead()s) takes about
 // 1.45 us per sample, so the sample period must be at least 2 us. The PSRAM

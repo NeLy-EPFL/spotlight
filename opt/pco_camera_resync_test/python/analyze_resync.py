@@ -5,7 +5,7 @@
 """Analyzes a recording of cpp/pco_camera_resync_test (see ../README.md):
 prints a summary and saves resync_test.png in the recording directory.
 
-Usage: uv run analyze_resync.py <recording_dir> [--min-pulse-us 10]
+Usage: uv run analyze_resync.py <recording_dir>
 """
 
 import argparse
@@ -37,23 +37,6 @@ def load_samples(bin_path: Path, n_samples: int) -> dict[str, np.ndarray]:
     return {"calcium": bits[0::2], "fiducial": bits[1::2]}
 
 
-def deglitch(signal: np.ndarray, min_run_samples: int) -> tuple[np.ndarray, int]:
-    """Removes HIGH pulses, then LOW gaps, shorter than min_run_samples (runs
-    touching the start or end of the recording are kept). Returns the cleaned
-    signal and the number of removed runs."""
-    clean = signal.copy()
-    n_removed = 0
-    for level in (1, 0):
-        starts = np.concatenate([[0], np.flatnonzero(np.diff(clean)) + 1])
-        lengths = np.diff(np.concatenate([starts, [len(clean)]]))
-        is_short = (clean[starts] == level) & (lengths < min_run_samples)
-        is_short[[0, -1]] = False
-        for start, length in zip(starts[is_short], lengths[is_short]):
-            clean[start : start + length] = 1 - level
-        n_removed += is_short.sum()
-    return clean, n_removed
-
-
 def find_rises(signal: np.ndarray) -> np.ndarray:
     """Returns the sample indices of the rising edges."""
     changes = np.flatnonzero(np.diff(signal)) + 1
@@ -77,12 +60,6 @@ def style_axes(ax: plt.Axes, title: str, xlabel: str, ylabel: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("recording_dir", type=Path)
-    parser.add_argument(
-        "--min-pulse-us",
-        type=float,
-        default=10,
-        help="HIGH pulses and LOW gaps shorter than this are removed as glitches",
-    )
     args = parser.parse_args()
 
     metadata = json.loads((args.recording_dir / "metadata.json").read_text())
@@ -112,12 +89,9 @@ def main() -> None:
     rolling_time_us = metadata["roi_size"] * metadata["line_time_us"]
     on_us = {}
     for name in CAMERAS:
-        clean, n_glitches = deglitch(
-            signals[name], round(args.min_pulse_us / period_us)
-        )
-        on_us[name] = find_rises(clean) * period_us
+        on_us[name] = find_rises(signals[name]) * period_us
         exposure_start_us = on_us[name] - rolling_time_us
-        print(f"{name}: {len(on_us[name])} exposures, {n_glitches} glitches removed")
+        print(f"{name}: {len(on_us[name])} exposures")
         n_started_while_low = sum(
             np.count_nonzero(
                 (exposure_start_us > low) & (exposure_start_us < release)

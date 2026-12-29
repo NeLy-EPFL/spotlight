@@ -10,10 +10,12 @@ namespace config {
 inline constexpr int serial_baud_rate = 115200;
 inline constexpr size_t command_buffer_size = 64;
 
-// Pin assignments, same as trigger_firmware/include/trigger_firmware/config.h.
-// The acquire-enable line drives both PCO cameras in parallel.
-inline constexpr int musc_cam_acquire_enable_pin = A2;
-inline constexpr int calcium_cam_status_pin = A1;
+// Pin assignments, same as trigger_firmware/include/trigger_firmware/config.h
+// (controller board rev 3.3). Each camera has its own acquire-enable line; both
+// are always driven together.
+inline constexpr int calcium_cam_acquire_enable_pin = A6;
+inline constexpr int fiducial_cam_acquire_enable_pin = A1;
+inline constexpr int calcium_cam_status_pin = A3;
 inline constexpr int fiducial_cam_status_pin = A0;
 
 // Time the acquire-enable line is held LOW before a measurement, so that both

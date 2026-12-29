@@ -6,7 +6,7 @@
 ../README.md): prints a summary and saves clock_drift.png in the recording
 directory.
 
-Usage: uv run analyze_clock_drift.py <recording_dir> [--min-pulse-us 10]
+Usage: uv run analyze_clock_drift.py <recording_dir>
 """
 
 import argparse
@@ -33,23 +33,6 @@ def load_samples(bin_path: Path, n_samples: int) -> dict[str, np.ndarray]:
     bits = np.unpackbits(np.fromfile(bin_path, np.uint8), bitorder="little")
     bits = bits[: 2 * n_samples]
     return {"calcium": bits[0::2], "fiducial": bits[1::2]}
-
-
-def deglitch(signal: np.ndarray, min_run_samples: int) -> tuple[np.ndarray, int]:
-    """Removes HIGH pulses, then LOW gaps, shorter than min_run_samples (runs
-    touching the start or end of the recording are kept). Returns the cleaned
-    signal and the number of removed runs."""
-    clean = signal.copy()
-    n_removed = 0
-    for level in (1, 0):
-        starts = np.concatenate([[0], np.flatnonzero(np.diff(clean)) + 1])
-        lengths = np.diff(np.concatenate([starts, [len(clean)]]))
-        is_short = (clean[starts] == level) & (lengths < min_run_samples)
-        is_short[[0, -1]] = False
-        for start, length in zip(starts[is_short], lengths[is_short]):
-            clean[start : start + length] = 1 - level
-        n_removed += is_short.sum()
-    return clean, n_removed
 
 
 def find_pulses(signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -79,12 +62,6 @@ def style_axes(ax: plt.Axes, title: str, xlabel: str, ylabel: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("recording_dir", type=Path)
-    parser.add_argument(
-        "--min-pulse-us",
-        type=float,
-        default=10,
-        help="HIGH pulses and LOW gaps shorter than this are removed as glitches",
-    )
     args = parser.parse_args()
 
     metadata = json.loads((args.recording_dir / "metadata.json").read_text())
@@ -102,10 +79,7 @@ def main() -> None:
     # time, common time = applied shutter-open time - rolling time
     on_us, duration_us, interval_us, common_time_us = {}, {}, {}, {}
     for name in CAMERAS:
-        clean, n_glitches = deglitch(
-            signals[name], round(args.min_pulse_us / period_us)
-        )
-        rises, falls = find_pulses(clean)
+        rises, falls = find_pulses(signals[name])
         on_us[name] = rises * period_us
         duration_us[name] = (falls - rises) * period_us
         shutter_open_time_us = metadata[f"{name}_shutter_open_time_us"]
@@ -115,7 +89,7 @@ def main() -> None:
         )
         intervals = np.diff(on_us[name])
         print(
-            f"{name}: {len(rises)} frames, {n_glitches} glitches removed, "
+            f"{name}: {len(rises)} frames, "
             f"theoretical interval {interval_us[name]:.3f} us, theoretical "
             f"common time {common_time_us[name]:.3f} us"
         )
